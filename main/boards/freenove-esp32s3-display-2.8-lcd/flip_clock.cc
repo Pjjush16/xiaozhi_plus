@@ -254,14 +254,15 @@ void FlipClock::UnfoldDone(lv_anim_t* a) {
     auto* anim = static_cast<FlapAnim*>(a->user_data);
     if (anim == nullptr || anim->owner == nullptr) return;
     Card* card = anim->owner;
+    FlipClock& self = GetInstance();
 
     // 收尾：下半定格成新数字，折叠块归零。
     lv_label_set_text(card->bottom_old.label, card->shown.c_str());
     lv_label_set_text(card->fold.label, card->shown.c_str());
-    lv_obj_set_pos(card->fold.box, 0, card_h_ / 2);
-    lv_obj_set_size(card->fold.box, card_w_, 0);
-    lv_obj_set_pos(card->unfold.box, 0, card_h_ / 2);
-    lv_obj_set_size(card->unfold.box, card_w_, 0);
+    lv_obj_set_pos(card->fold.box, 0, self.card_h_ / 2);
+    lv_obj_set_size(card->fold.box, self.card_w_, 0);
+    lv_obj_set_pos(card->unfold.box, 0, self.card_h_ / 2);
+    lv_obj_set_size(card->unfold.box, self.card_w_, 0);
     card->animating = false;
 }
 
