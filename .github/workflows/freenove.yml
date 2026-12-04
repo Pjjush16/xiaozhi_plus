@@ -15,11 +15,30 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Restore ccache and IDF component cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            /root/.ccache
+            /root/.espressif
+          key: idf-ccache-${{ runner.os }}-freenove-${{ hashFiles('main/idf_component.yml', 'dependencies.lock', 'sdkconfig.defaults*') }}-${{ github.sha }}
+          restore-keys: |
+            idf-ccache-${{ runner.os }}-freenove-${{ hashFiles('main/idf_component.yml', 'dependencies.lock', 'sdkconfig.defaults*') }}-
+            idf-ccache-${{ runner.os }}-freenove-
+            idf-ccache-${{ runner.os }}-
+
       - name: Build freenove-esp32s3-display-2.8-lcd
         shell: bash
+        env:
+          IDF_CCACHE_ENABLE: "1"
+          CCACHE_DIR: /root/.ccache
+          CCACHE_MAXSIZE: "3G"
+          CCACHE_COMPILERCHECK: content
         run: |
           . "$IDF_PATH/export.sh"
+          ccache --max-size=3G || true
           python scripts/build.py freenove-esp32s3-display-2.8-lcd --name freenove-esp32s3-display-2.8-lcd --language zh-CN
+          ccache -s || true
 
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v4
