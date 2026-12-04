@@ -22,6 +22,7 @@
 #include "led/single_led.h"
 #include "system_reset.h"
 #include "esp_lcd_ili9341.h"
+#include "power_save_timer.h"
 
 // 自定义页面
 #include "page_manager.h"
@@ -72,11 +73,49 @@ private:
     i2c_master_bus_handle_t codec_i2c_bus_;
     TouchDriver touch_;
     AdcBatteryMonitor* adc_battery_monitor_;
+    PowerSaveTimer* power_save_timer_ = nullptr;
     lv_obj_t* xiaozhi_screen_ = nullptr;
-    bool clock_active_ = false;
+    volatile bool sleep_mode_ = false;
 
     void InitializeBatteryMonitor() {
         adc_battery_monitor_ = new AdcBatteryMonitor(ADC_UNIT_1, ADC_CHANNEL_8, 200000, 200000, GPIO_NUM_NC);
+    }
+
+    void InitializePowerSaveTimer() {
+        // 与小智的睡眠模式共用同一套空闲计时：空闲进入睡眠时显示翻页时钟，
+        // 触摸/按键/唤醒词退出睡眠时回到小智页面。
+        power_save_timer_ = new PowerSaveTimer(-1, 30, -1);
+        power_save_timer_->OnEnterSleepMode([this]() {
+            sleep_mode_ = true;
+            GetBacklight()->SetBrightness(25);
+            PageManager::GetInstance().SwitchTo(PageId::FLIP_CLOCK);
+        });
+        power_save_timer_->OnExitSleepMode([this]() {
+            sleep_mode_ = false;
+            GetBacklight()->RestoreBrightness();
+            PageManager::GetInstance().SwitchTo(PageId::XIAOZHI);
+        });
+        power_save_timer_->SetEnabled(true);
+    }
+
+    // 兜底监听设备状态：唤醒词把设备从 Idle 拉起来时，PowerSaveTimer 自己不知道，
+    // 这里负责退出睡眠并把翻页时钟切回小智。
+    static void StateWatchTask(void *arg) {
+        auto *self = static_cast<FreenoveESP32S3Display*>(arg);
+        auto &app = Application::GetInstance();
+
+        while (true) {
+            DeviceState state = app.GetDeviceState();
+            if (self->sleep_mode_ && state != kDeviceStateIdle) {
+                self->power_save_timer_->WakeUp();
+            } else if (!self->sleep_mode_ &&
+                       PageManager::GetInstance().GetCurrentPage() == PageId::FLIP_CLOCK &&
+                       (state == kDeviceStateConnecting || state == kDeviceStateListening ||
+                        state == kDeviceStateSpeaking || state == kDeviceStateNotifying)) {
+                PageManager::GetInstance().SwitchTo(PageId::XIAOZHI);
+            }
+            vTaskDelay(pdMS_TO_TICKS(100));
+        }
     }
 
     static void TouchTask(void *arg) {
@@ -98,6 +137,13 @@ private:
                 if (!down) {
                     down = true;
                     down_start = now;
+                    // 任何触摸都先退出睡眠；如果当前是开机时钟，也先回小智页面。
+                    if (self->power_save_timer_) {
+                        self->power_save_timer_->WakeUp();
+                    }
+                    if (PageManager::GetInstance().GetCurrentPage() == PageId::FLIP_CLOCK) {
+                        PageManager::GetInstance().SwitchTo(PageId::XIAOZHI);
+                    }
                 }
             }
 
@@ -136,6 +182,7 @@ private:
     void InitializeTouch() {
         if (!touch_.Init(codec_i2c_bus_, 0x38)) return;
         xTaskCreatePinnedToCore(TouchTask, "touch_task", 4096, this, 5, nullptr, 0);
+        xTaskCreatePinnedToCore(StateWatchTask, "state_watch", 4096, this, 2, nullptr, 0);
     }
 
     void InitializeI2c() {
@@ -168,6 +215,9 @@ private:
     void InitializeButtons() {
         boot_button_.OnClick([this]() {
             auto &app = Application::GetInstance();
+            if (power_save_timer_) {
+                power_save_timer_->WakeUp();
+            }
             if (app.GetDeviceState() == kDeviceStateStarting) {
                 EnterWifiConfigMode();
             }
@@ -214,7 +264,10 @@ private:
         esp_timer_create_args_t timer_args = {
             .callback = [](void* arg) {
                 auto* self = static_cast<FreenoveESP32S3Display*>(arg);
-                self->SetupCustomPages();
+                // LVGL 只能在主任务里操作，不能直接在 esp_timer 任务里创建页面。
+                Application::GetInstance().Schedule([self]() {
+                    self->SetupCustomPages();
+                });
             },
             .arg = this,
             .name = "page_init"
@@ -232,7 +285,9 @@ private:
             esp_timer_create_args_t retry = {
                 .callback = [](void* arg) {
                     auto* self = static_cast<FreenoveESP32S3Display*>(arg);
-                    self->SetupCustomPages();
+                    Application::GetInstance().Schedule([self]() {
+                        self->SetupCustomPages();
+                    });
                 },
                 .arg = this,
                 .name = "page_retry"
@@ -273,6 +328,9 @@ private:
         );
 
         ESP_LOGI(TAG, "Custom pages registered: flip_clock, music_player");
+
+        // 开机即进入翻页时钟；等空闲睡眠或唤醒词状态再离开。
+        PageManager::GetInstance().SwitchTo(PageId::FLIP_CLOCK);
     }
 
     void InitializeTools() {
@@ -341,19 +399,6 @@ private:
         ESP_LOGI(TAG, "MCP tools registered: switch_page, music.control, get_current_page");
     }
 
-    // 注册唤醒词回调：唤醒时切回小智页面
-    void RegisterWakeWordCallback() {
-        auto& app = Application::GetInstance();
-        app.RegisterMcpBroadcastCallback([](const std::string& payload) {
-            // 当收到 MCP 广播消息时（包括唤醒），切回小智页面
-            // 这里简单处理：如果有 "wake" 相关内容就切回
-            if (payload.find("wake") != std::string::npos ||
-                payload.find("listen") != std::string::npos) {
-                PageManager::GetInstance().OnWakeWordTriggered();
-            }
-        });
-    }
-
 public:
     FreenoveESP32S3Display(): boot_button_(BOOT_BUTTON_GPIO)
     {
@@ -361,11 +406,11 @@ public:
         InitializeBatteryMonitor();
         InitializeSpi();
         InitializeLcdDisplay();
+        InitializePowerSaveTimer();
         InitializeTouch();
         InitializeButtons();
         InitializeCustomPages();
         InitializeTools();
-        RegisterWakeWordCallback();
         GetBacklight()->SetBrightness(100);
     }
 
