@@ -21,7 +21,7 @@ jobs:
           path: |
             /root/.ccache
             /root/.espressif
-          key: idf-ccache-${{ runner.os }}-freenove-${{ hashFiles('main/idf_component.yml', 'dependencies.lock', 'sdkconfig.defaults*') }}-${{ github.sha }}
+          key: idf-ccache-${{ runner.os }}-freenove-${{ hashFiles('main/idf_component.yml', 'dependencies.lock', 'sdkconfig.defaults*') }}-${{ github.run_id }}
           restore-keys: |
             idf-ccache-${{ runner.os }}-freenove-${{ hashFiles('main/idf_component.yml', 'dependencies.lock', 'sdkconfig.defaults*') }}-
             idf-ccache-${{ runner.os }}-freenove-
