@@ -14,7 +14,8 @@ LV_FONT_DECLARE(lv_font_montserrat_48);
 namespace {
 constexpr int kSideMargin = 16;
 constexpr int kCardGap = 10;
-constexpr int kTopMargin = 30;
+constexpr int kTopMargin = 24;
+constexpr int kDockReserve = 50;   // 底部留给 Dock 的高度
 constexpr int kSecW = 22;
 constexpr int kSecH = 26;
 constexpr int kSecGap = 6;
@@ -142,7 +143,7 @@ lv_obj_t* FlipClock::Create() {
     const int sw = lv_display_get_horizontal_resolution(nullptr);
     const int sh = lv_display_get_vertical_resolution(nullptr);
     card_w_ = (sw - 2 * kSideMargin - kCardGap) / 2;
-    card_h_ = sh - 2 * kTopMargin;
+    card_h_ = sh - kTopMargin - kDockReserve;
     line_h_ = lv_font_get_line_height(&lv_font_montserrat_48) + 8;
 
     screen_ = lv_obj_create(nullptr);

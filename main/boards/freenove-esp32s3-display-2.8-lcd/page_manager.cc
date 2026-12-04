@@ -1,11 +1,13 @@
 #include "page_manager.h"
 #include "application.h"
+#include "dock.h"
 #include <esp_log.h>
 
 #define TAG "PageManager"
 
 void PageManager::Init(lv_obj_t* xiaozhi_screen) {
     xiaozhi_screen_ = xiaozhi_screen;
+    Dock::GetInstance().AttachTo(xiaozhi_screen);
     ESP_LOGI(TAG, "PageManager initialized with xiaozhi screen");
 }
 
@@ -33,6 +35,7 @@ void PageManager::DoSwitch(PageId page) {
         // 切回小智主页面
         if (xiaozhi_screen_) {
             lv_screen_load(xiaozhi_screen_);
+            Dock::GetInstance().AttachTo(xiaozhi_screen_);
         }
         // 不销毁自定义页面，下次切换时重用
         current_page_ = PageId::XIAOZHI;
@@ -59,6 +62,7 @@ void PageManager::DoSwitch(PageId page) {
     // 切换到新页面
     lv_screen_load(info.screen);
     current_page_ = page;
+    Dock::GetInstance().AttachTo(info.screen);
 }
 
 void PageManager::OnWakeWordTriggered() {
