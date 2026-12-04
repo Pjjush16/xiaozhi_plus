@@ -110,8 +110,8 @@ private:
                 self->power_save_timer_->WakeUp();
             } else if (!self->sleep_mode_ &&
                        PageManager::GetInstance().GetCurrentPage() == PageId::FLIP_CLOCK &&
-                       (state == kDeviceStateConnecting || state == kDeviceStateListening ||
-                        state == kDeviceStateSpeaking || state == kDeviceStateNotifying)) {
+                       (state == kDeviceStateListening || state == kDeviceStateSpeaking ||
+                        state == kDeviceStateNotifying)) {
                 PageManager::GetInstance().SwitchTo(PageId::XIAOZHI);
             }
             vTaskDelay(pdMS_TO_TICKS(100));
