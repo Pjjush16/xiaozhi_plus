@@ -137,12 +137,12 @@ private:
                 if (!down) {
                     down = true;
                     down_start = now;
-                    // 任何触摸都先退出睡眠；如果当前是开机时钟，也先回小智页面。
-                    if (self->power_save_timer_) {
+                    // 睡眠中的触摸才负责唤醒；开机时钟不因误触或触摸噪声自动退出。
+                    if (self->sleep_mode_ && self->power_save_timer_) {
                         self->power_save_timer_->WakeUp();
-                    }
-                    if (PageManager::GetInstance().GetCurrentPage() == PageId::FLIP_CLOCK) {
-                        PageManager::GetInstance().SwitchTo(PageId::XIAOZHI);
+                        if (PageManager::GetInstance().GetCurrentPage() == PageId::FLIP_CLOCK) {
+                            PageManager::GetInstance().SwitchTo(PageId::XIAOZHI);
+                        }
                     }
                 }
             }

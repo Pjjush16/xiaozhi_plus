@@ -15,8 +15,8 @@ namespace {
 constexpr int kScreenW = 320;
 constexpr int kScreenH = 240;
 constexpr int kCardW = 140;
-constexpr int kCardH = 150;
-constexpr int kCardY = 26;
+constexpr int kCardH = 180;
+constexpr int kCardY = 24;
 constexpr int kCardGap = 8;
 constexpr int kCardX = (kScreenW - (kCardW * 2 + kCardGap)) / 2;
 constexpr int kSeamY = kCardH / 2;
