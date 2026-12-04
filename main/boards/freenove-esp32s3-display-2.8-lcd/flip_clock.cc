@@ -368,8 +368,8 @@ void FlipClock::UpdateTime() {
         return;
     }
 
-    char hour_buf[8];
-    char minute_buf[8];
+    char hour_buf[16];
+    char minute_buf[16];
     snprintf(hour_buf, sizeof(hour_buf), "%02d", timeinfo.tm_hour);
     snprintf(minute_buf, sizeof(minute_buf), "%02d", timeinfo.tm_min);
     Flip(hour_, hour_buf);
@@ -382,8 +382,8 @@ void FlipClock::UpdateTime() {
     lv_label_set_text(date_label_, date_buf);
     lv_label_set_text(weekday_label_, wdays[timeinfo.tm_wday]);
 
-    char sec_tens_buf[8];
-    char sec_ones_buf[8];
+    char sec_tens_buf[16];
+    char sec_ones_buf[16];
     snprintf(sec_tens_buf, sizeof(sec_tens_buf), "%d", timeinfo.tm_sec / 10);
     snprintf(sec_ones_buf, sizeof(sec_ones_buf), "%d", timeinfo.tm_sec % 10);
     lv_label_set_text(sec_tens_label_, sec_tens_buf);
