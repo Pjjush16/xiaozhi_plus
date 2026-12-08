@@ -7,6 +7,7 @@
 
 #include <esp_log.h>
 #include <esp_sntp.h>
+#include <esp_timer.h>
 #include <time.h>
 
 #define TAG "FlipClock"
@@ -343,6 +344,54 @@ void FlipClock::Start() {
         timer_ = lv_timer_create(TimerCallback, 1000, this);
         ESP_LOGI(TAG, "Flip clock timer started");
     }
+
+    // 白天/黑夜自动换主题：每 30 秒查一次，只在跨过 07:00 / 19:00 时真正切换。
+    if (!theme_timer_) {
+        esp_timer_create_args_t args = {};
+        args.callback = ThemeTimerCallback;
+        args.arg = this;
+        args.name = "clock_theme";
+        if (esp_timer_create(&args, &theme_timer_) == ESP_OK) {
+            esp_timer_start_periodic(theme_timer_, 30 * 1000 * 1000ULL);
+            ESP_LOGI(TAG, "Auto theme timer started");
+        }
+    }
+}
+
+void FlipClock::ThemeTimerCallback(void* arg) {
+    auto* self = static_cast<FlipClock*>(arg);
+    self->UpdateAutoTheme();
+}
+
+void FlipClock::UpdateAutoTheme() {
+    time_t now;
+    struct tm timeinfo;
+    time(&now);
+    localtime_r(&now, &timeinfo);
+    if (timeinfo.tm_year < 100) {
+        return;  // 时间还没同步，先别按 1970 年判白天黑夜
+    }
+
+    // 07:00-18:59 用浅色，其余时间用深色。
+    bool want_light = timeinfo.tm_hour >= 7 && timeinfo.tm_hour < 19;
+    const char* want = want_light ? "light" : "dark";
+
+    auto* display = Board::GetInstance().GetDisplay();
+    if (display == nullptr) {
+        return;
+    }
+    Theme* current = display->GetTheme();
+    if (current != nullptr && current->name() == want) {
+        return;
+    }
+
+    Theme* theme = LvglThemeManager::GetInstance().GetTheme(want);
+    if (theme == nullptr) {
+        ESP_LOGW(TAG, "Theme %s not found", want);
+        return;
+    }
+    display->SetTheme(theme);
+    ESP_LOGI(TAG, "Auto theme switched to %s (%02d:%02d)", want, timeinfo.tm_hour, timeinfo.tm_min);
 }
 
 void FlipClock::Stop() {

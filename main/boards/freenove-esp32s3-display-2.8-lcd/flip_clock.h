@@ -2,6 +2,7 @@
 #define FLIP_CLOCK_H
 
 #include <lvgl.h>
+#include <esp_timer.h>
 
 class FlipClock {
 public:
@@ -47,12 +48,15 @@ private:
     lv_obj_t* sec_tens_label_ = nullptr;
     lv_obj_t* sec_ones_label_ = nullptr;
     lv_timer_t* timer_ = nullptr;
+    esp_timer_handle_t theme_timer_ = nullptr;
 
     bool light_theme_ = false;
     bool theme_initialized_ = false;
     bool clock_started_ = false;
 
     static void TimerCallback(lv_timer_t* timer);
+    static void ThemeTimerCallback(void* arg);
+    void UpdateAutoTheme();
     void UpdateTime();
     void ApplyTheme();
 
