@@ -103,12 +103,23 @@ void FlipClock::BuildCard(CardView& view, lv_obj_t* card) {
 
 void FlipClock::FoldTopExec(void* obj, int32_t value) {
     // value 是剩余高度：90 -> 0；底边贴着折线，所以 y 跟着下移。
-    lv_obj_set_height((lv_obj_t*)obj, value);
-    lv_obj_set_y((lv_obj_t*)obj, kSeamY - value);
+    // 旧数字钉在折线上，盖板往下收，文字被逐步吃掉，像翻下来一样。
+    lv_obj_t* panel = static_cast<lv_obj_t*>(obj);
+    lv_obj_set_height(panel, value);
+    lv_obj_set_y(panel, kSeamY - value);
+    lv_obj_t* label = lv_obj_get_child(panel, 0);
+    if (label != nullptr) {
+        lv_obj_align(label, LV_ALIGN_CENTER, 0, value / 2);
+    }
 }
 
 void FlipClock::FoldBottomExec(void* obj, int32_t value) {
-    lv_obj_set_height((lv_obj_t*)obj, value);
+    lv_obj_t* panel = static_cast<lv_obj_t*>(obj);
+    lv_obj_set_height(panel, value);
+    lv_obj_t* label = lv_obj_get_child(panel, 0);
+    if (label != nullptr) {
+        lv_obj_align(label, LV_ALIGN_CENTER, 0, -value / 2);
+    }
 }
 
 void FlipClock::FoldDone(lv_anim_t* anim) {
@@ -153,6 +164,8 @@ void FlipClock::UpdateCard(CardView& view, const char* text, bool animate) {
     lv_obj_set_y(view.panel_top, 0);
     lv_obj_set_height(view.panel_bottom, kSeamY);
     lv_obj_set_y(view.panel_bottom, 0);
+    lv_obj_align(view.old_top, LV_ALIGN_CENTER, 0, kSeamY / 2);
+    lv_obj_align(view.old_bottom, LV_ALIGN_CENTER, 0, -kSeamY / 2);
     lv_obj_clear_flag(view.panel_top, LV_OBJ_FLAG_HIDDEN);
     lv_obj_clear_flag(view.panel_bottom, LV_OBJ_FLAG_HIDDEN);
     view.busy = true;
