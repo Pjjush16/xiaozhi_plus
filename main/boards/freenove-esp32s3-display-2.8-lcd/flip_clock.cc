@@ -22,6 +22,7 @@ constexpr int kCardX = (kScreenW - (kCardW * 2 + kCardGap)) / 2;
 constexpr int kSeamY = kCardH / 2;
 constexpr int kSecondsW = 24;
 constexpr int kSecondsH = 28;
+constexpr uint32_t kFoldTime = 160;  // 单半张翻页时长（毫秒）
 }
 
 lv_obj_t* FlipClock::CreateCard(lv_obj_t* parent, int x, int y, int w, int h) {
@@ -36,6 +37,149 @@ lv_obj_t* FlipClock::CreateCard(lv_obj_t* parent, int x, int y, int w, int h) {
     lv_obj_set_style_shadow_opa(card, LV_OPA_20, 0);
     lv_obj_clear_flag(card, LV_OBJ_FLAG_SCROLLABLE);
     return card;
+}
+
+lv_obj_t* FlipClock::CreateStage(lv_obj_t* card, int y, int h) {
+    lv_obj_t* stage = lv_obj_create(card);
+    lv_obj_set_pos(stage, 0, y);
+    lv_obj_set_size(stage, kCardW, h);
+    lv_obj_set_style_bg_opa(stage, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(stage, 0, 0);
+    lv_obj_set_style_radius(stage, 0, 0);
+    lv_obj_set_style_pad_all(stage, 0, 0);
+    lv_obj_clear_flag(stage, LV_OBJ_FLAG_SCROLLABLE);
+    return stage;
+}
+
+void FlipClock::BuildCard(CardView& view, lv_obj_t* card) {
+    view.card = card;
+    const int half = kCardH / 2;
+
+    lv_obj_t* top_stage = CreateStage(card, 0, half);
+    lv_obj_t* bottom_stage = CreateStage(card, half, half);
+
+    // 底下那层：新数字。整块数字的视觉中心在卡片中线（y=90），
+    // 所以上半用 +45 偏移、下半用 -45 偏移，两半拼起来才是一个完整的数字。
+    view.base_top = lv_label_create(top_stage);
+    lv_obj_set_style_text_font(view.base_top, &lv_font_montserrat_48, 0);
+    lv_obj_set_style_text_align(view.base_top, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(view.base_top, LV_ALIGN_CENTER, 0, half / 2);
+    lv_label_set_text(view.base_top, "00");
+
+    view.base_bottom = lv_label_create(bottom_stage);
+    lv_obj_set_style_text_font(view.base_bottom, &lv_font_montserrat_48, 0);
+    lv_obj_set_style_text_align(view.base_bottom, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(view.base_bottom, LV_ALIGN_CENTER, 0, -half / 2);
+    lv_label_set_text(view.base_bottom, "00");
+
+    // 上面那层：旧数字盖板，从中间折线往两端收起。
+    view.panel_top = lv_obj_create(top_stage);
+    lv_obj_set_pos(view.panel_top, 0, 0);
+    lv_obj_set_size(view.panel_top, kCardW, half);
+    lv_obj_set_style_radius(view.panel_top, 0, 0);
+    lv_obj_set_style_border_width(view.panel_top, 0, 0);
+    lv_obj_set_style_pad_all(view.panel_top, 0, 0);
+    lv_obj_clear_flag(view.panel_top, LV_OBJ_FLAG_SCROLLABLE);
+    view.old_top = lv_label_create(view.panel_top);
+    lv_obj_set_style_text_font(view.old_top, &lv_font_montserrat_48, 0);
+    lv_obj_set_style_text_align(view.old_top, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(view.old_top, LV_ALIGN_CENTER, 0, half / 2);
+
+    view.panel_bottom = lv_obj_create(bottom_stage);
+    lv_obj_set_pos(view.panel_bottom, 0, 0);
+    lv_obj_set_size(view.panel_bottom, kCardW, half);
+    lv_obj_set_style_radius(view.panel_bottom, 0, 0);
+    lv_obj_set_style_border_width(view.panel_bottom, 0, 0);
+    lv_obj_set_style_pad_all(view.panel_bottom, 0, 0);
+    lv_obj_clear_flag(view.panel_bottom, LV_OBJ_FLAG_SCROLLABLE);
+    view.old_bottom = lv_label_create(view.panel_bottom);
+    lv_obj_set_style_text_font(view.old_bottom, &lv_font_montserrat_48, 0);
+    lv_obj_set_style_text_align(view.old_bottom, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_align(view.old_bottom, LV_ALIGN_CENTER, 0, -half / 2);
+
+    lv_obj_add_flag(view.panel_top, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(view.panel_bottom, LV_OBJ_FLAG_HIDDEN);
+}
+
+void FlipClock::FoldTopExec(void* obj, int32_t value) {
+    // value 是剩余高度：90 -> 0；底边贴着折线，所以 y 跟着下移。
+    lv_obj_set_height((lv_obj_t*)obj, value);
+    lv_obj_set_y((lv_obj_t*)obj, kSeamY - value);
+}
+
+void FlipClock::FoldBottomExec(void* obj, int32_t value) {
+    lv_obj_set_height((lv_obj_t*)obj, value);
+}
+
+void FlipClock::FoldDone(lv_anim_t* anim) {
+    // 盖板收完后高度已经是 0，看不见了；这里只负责把 busy 放开。
+    CardView* view = static_cast<CardView*>(lv_anim_get_user_data(anim));
+    if (view != nullptr && anim == &view->anim_top) {
+        view->busy = false;
+    }
+}
+
+void FlipClock::UpdateCard(CardView& view, const char* text, bool animate) {
+    if (strncmp(view.prev, text, 3) == 0) {
+        return;
+    }
+
+    // 动画没走完又来了新值：直接取消动画、跳到新数字，别让两套动画打架。
+    if (view.busy) {
+        lv_anim_del(view.panel_top, FoldTopExec);
+        lv_anim_del(view.panel_bottom, FoldBottomExec);
+        lv_obj_set_height(view.panel_top, kSeamY);
+        lv_obj_set_y(view.panel_top, 0);
+        lv_obj_set_height(view.panel_bottom, kSeamY);
+        lv_obj_add_flag(view.panel_top, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(view.panel_bottom, LV_OBJ_FLAG_HIDDEN);
+        view.busy = false;
+        animate = false;
+    }
+
+    if (!animate) {
+        lv_label_set_text(view.base_top, text);
+        lv_label_set_text(view.base_bottom, text);
+        snprintf(view.prev, sizeof(view.prev), "%s", text);
+        return;
+    }
+
+    lv_label_set_text(view.base_top, text);
+    lv_label_set_text(view.base_bottom, text);
+    lv_label_set_text(view.old_top, view.prev);
+    lv_label_set_text(view.old_bottom, view.prev);
+
+    lv_obj_set_height(view.panel_top, kSeamY);
+    lv_obj_set_y(view.panel_top, 0);
+    lv_obj_set_height(view.panel_bottom, kSeamY);
+    lv_obj_set_y(view.panel_bottom, 0);
+    lv_obj_clear_flag(view.panel_top, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(view.panel_bottom, LV_OBJ_FLAG_HIDDEN);
+    view.busy = true;
+
+    // 下半张先折起（露出新数字的下半），160ms 后上半张再折下来。
+    lv_anim_init(&view.anim_bottom);
+    lv_anim_set_var(&view.anim_bottom, view.panel_bottom);
+    lv_anim_set_exec_cb(&view.anim_bottom, FoldBottomExec);
+    lv_anim_set_values(&view.anim_bottom, kSeamY, 0);
+    lv_anim_set_time(&view.anim_bottom, kFoldTime);
+    lv_anim_set_path_cb(&view.anim_bottom, lv_anim_path_ease_in);
+    lv_anim_set_user_data(&view.anim_bottom, &view);
+    lv_anim_set_ready_cb(&view.anim_bottom, FoldDone);
+    lv_anim_start(&view.anim_bottom);
+
+    lv_anim_init(&view.anim_top);
+    lv_anim_set_var(&view.anim_top, view.panel_top);
+    lv_anim_set_exec_cb(&view.anim_top, FoldTopExec);
+    lv_anim_set_values(&view.anim_top, kSeamY, 0);
+    lv_anim_set_time(&view.anim_top, kFoldTime);
+    lv_anim_set_delay(&view.anim_top, kFoldTime);
+    lv_anim_set_path_cb(&view.anim_top, lv_anim_path_ease_out);
+    lv_anim_set_user_data(&view.anim_top, &view);
+    lv_anim_set_ready_cb(&view.anim_top, FoldDone);
+    lv_anim_start(&view.anim_top);
+
+    snprintf(view.prev, sizeof(view.prev), "%s", text);
 }
 
 lv_obj_t* FlipClock::CreateSeam(lv_obj_t* card, int y) {
@@ -79,35 +223,26 @@ lv_obj_t* FlipClock::Create() {
     lv_obj_set_pos(date_label_, 12, 5);
     lv_label_set_text(date_label_, "2026-12-04");
 
-    hour_card_ = CreateCard(screen_, kCardX, kCardY, kCardW, kCardH);
-    minute_card_ = CreateCard(screen_, kCardX + kCardW + kCardGap, kCardY, kCardW, kCardH);
+    lv_obj_t* hour_card = CreateCard(screen_, kCardX, kCardY, kCardW, kCardH);
+    lv_obj_t* minute_card = CreateCard(screen_, kCardX + kCardW + kCardGap, kCardY, kCardW, kCardH);
 
-    hour_label_ = lv_label_create(hour_card_);
-    lv_obj_set_style_text_font(hour_label_, &lv_font_montserrat_48, 0);
-    lv_obj_set_style_text_align(hour_label_, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(hour_label_, LV_ALIGN_CENTER, 0, 1);
-    lv_label_set_text(hour_label_, "00");
+    BuildCard(hour_view_, hour_card);
+    BuildCard(minute_view_, minute_card);
 
-    minute_label_ = lv_label_create(minute_card_);
-    lv_obj_set_style_text_font(minute_label_, &lv_font_montserrat_48, 0);
-    lv_obj_set_style_text_align(minute_label_, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_align(minute_label_, LV_ALIGN_CENTER, 0, 1);
-    lv_label_set_text(minute_label_, "00");
-
-    weekday_label_ = lv_label_create(minute_card_);
+    weekday_label_ = lv_label_create(minute_card);
     lv_obj_set_style_text_font(weekday_label_, &lv_font_montserrat_14, 0);
     lv_obj_align(weekday_label_, LV_ALIGN_TOP_RIGHT, -10, 8);
     lv_label_set_text(weekday_label_, "周五");
 
     // 秒数放在右侧卡片右下角，和参考图一样做两个小翻牌。
-    sec_tens_label_ = CreateSecondsTile(minute_card_, kCardW - kSecondsW * 2 - 10,
+    sec_tens_label_ = CreateSecondsTile(minute_card, kCardW - kSecondsW * 2 - 10,
                                        kCardH - kSecondsH - 10);
-    sec_ones_label_ = CreateSecondsTile(minute_card_, kCardW - kSecondsW - 10,
+    sec_ones_label_ = CreateSecondsTile(minute_card, kCardW - kSecondsW - 10,
                                        kCardH - kSecondsH - 10);
 
     // 中间的翻页折线最后创建，压在数字上方。
-    hour_seam_ = CreateSeam(hour_card_, kSeamY);
-    minute_seam_ = CreateSeam(minute_card_, kSeamY);
+    hour_seam_ = CreateSeam(hour_card, kSeamY);
+    minute_seam_ = CreateSeam(minute_card, kSeamY);
 
     // 初始化 SNTP 时间同步
     esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
@@ -121,7 +256,7 @@ lv_obj_t* FlipClock::Create() {
 
     ApplyTheme();
     UpdateTime();
-    ESP_LOGI(TAG, "Flip clock page created (two-card layout)");
+    ESP_LOGI(TAG, "Flip clock page created (two-card layout with fold animation)");
     return screen_;
 }
 
@@ -149,7 +284,7 @@ void FlipClock::ApplyTheme() {
     lv_obj_set_style_bg_color(screen_, screen_bg, 0);
     lv_obj_set_style_bg_opa(screen_, LV_OPA_COVER, 0);
 
-    for (auto* card : {hour_card_, minute_card_}) {
+    for (auto* card : {hour_view_.card, minute_view_.card}) {
         lv_obj_set_style_bg_color(card, card_top, 0);
         lv_obj_set_style_bg_grad_color(card, card_bottom, 0);
         lv_obj_set_style_bg_grad_dir(card, LV_GRAD_DIR_VER, 0);
@@ -160,8 +295,15 @@ void FlipClock::ApplyTheme() {
         lv_obj_set_style_bg_opa(seam_obj, LV_OPA_COVER, 0);
     }
 
-    for (auto* label : {hour_label_, minute_label_}) {
-        lv_obj_set_style_text_color(label, primary, 0);
+    for (auto* view : {&hour_view_, &minute_view_}) {
+        for (auto* label : {view->base_top, view->base_bottom, view->old_top, view->old_bottom}) {
+            lv_obj_set_style_text_color(label, primary, 0);
+        }
+        // 盖板底色和卡片上下两段渐变对齐，折起来才看不出色块。
+        lv_obj_set_style_bg_color(view->panel_top, card_top, 0);
+        lv_obj_set_style_bg_opa(view->panel_top, LV_OPA_COVER, 0);
+        lv_obj_set_style_bg_color(view->panel_bottom, card_bottom, 0);
+        lv_obj_set_style_bg_opa(view->panel_bottom, LV_OPA_COVER, 0);
     }
 
     lv_obj_set_style_text_color(date_label_, muted, 0);
@@ -210,8 +352,8 @@ void FlipClock::UpdateTime() {
 
     // 时间还没同步时显示占位符，不要显示 1970 年。
     if (timeinfo.tm_year < 100) {
-        lv_label_set_text(hour_label_, "--");
-        lv_label_set_text(minute_label_, "--");
+        UpdateCard(hour_view_, "--", false);
+        UpdateCard(minute_view_, "--", false);
         lv_label_set_text(date_label_, "---- -- --");
         lv_label_set_text(weekday_label_, "");
         lv_label_set_text(sec_tens_label_, "0");
@@ -225,8 +367,11 @@ void FlipClock::UpdateTime() {
     char minute_buf[4];
     snprintf(hour_buf, sizeof(hour_buf), "%02d", timeinfo.tm_hour);
     snprintf(minute_buf, sizeof(minute_buf), "%02d", timeinfo.tm_min);
-    lv_label_set_text(hour_label_, hour_buf);
-    lv_label_set_text(minute_label_, minute_buf);
+
+    // 第一帧直接写值，之后分钟（或小时）变化才翻页。
+    UpdateCard(hour_view_, hour_buf, clock_started_);
+    UpdateCard(minute_view_, minute_buf, clock_started_);
+    clock_started_ = true;
 
     const char* wdays[] = {"周日", "周一", "周二", "周三", "周四", "周五", "周六"};
     char date_buf[32];

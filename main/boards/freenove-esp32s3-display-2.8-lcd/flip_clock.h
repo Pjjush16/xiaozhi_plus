@@ -22,11 +22,24 @@ public:
 private:
     FlipClock() = default;
 
+    // 一张卡片拆成上下两半：旧数字的盖板各自收向中间折线，露出下面的新数字。
+    struct CardView {
+        lv_obj_t* card = nullptr;
+        lv_obj_t* base_top = nullptr;      // 新数字（上半）
+        lv_obj_t* base_bottom = nullptr;   // 新数字（下半）
+        lv_obj_t* panel_top = nullptr;     // 旧数字的盖板（上半）
+        lv_obj_t* panel_bottom = nullptr;  // 旧数字的盖板（下半）
+        lv_obj_t* old_top = nullptr;
+        lv_obj_t* old_bottom = nullptr;
+        lv_anim_t anim_top{};
+        lv_anim_t anim_bottom{};
+        char prev[4] = "00";
+        bool busy = false;
+    };
+
     lv_obj_t* screen_ = nullptr;
-    lv_obj_t* hour_card_ = nullptr;
-    lv_obj_t* minute_card_ = nullptr;
-    lv_obj_t* hour_label_ = nullptr;
-    lv_obj_t* minute_label_ = nullptr;
+    CardView hour_view_;
+    CardView minute_view_;
     lv_obj_t* date_label_ = nullptr;
     lv_obj_t* weekday_label_ = nullptr;
     lv_obj_t* hour_seam_ = nullptr;
@@ -37,12 +50,21 @@ private:
 
     bool light_theme_ = false;
     bool theme_initialized_ = false;
+    bool clock_started_ = false;
 
     static void TimerCallback(lv_timer_t* timer);
     void UpdateTime();
     void ApplyTheme();
 
     lv_obj_t* CreateCard(lv_obj_t* parent, int x, int y, int w, int h);
+    lv_obj_t* CreateStage(lv_obj_t* card, int y, int h);
+    void BuildCard(CardView& view, lv_obj_t* card);
+    void UpdateCard(CardView& view, const char* text, bool animate);
+
+    static void FoldTopExec(void* obj, int32_t value);
+    static void FoldBottomExec(void* obj, int32_t value);
+    static void FoldDone(lv_anim_t* anim);
+
     lv_obj_t* CreateSeam(lv_obj_t* card, int y);
     lv_obj_t* CreateSecondsTile(lv_obj_t* parent, int x, int y);
 };
