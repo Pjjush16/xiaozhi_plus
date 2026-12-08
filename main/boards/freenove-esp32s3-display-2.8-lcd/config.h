@@ -40,8 +40,8 @@
 #define LCD_TYPE_ILI9341_SERIAL
 #define DISPLAY_WIDTH         320
 #define DISPLAY_HEIGHT        240
-#define DISPLAY_MIRROR_X      false
-#define DISPLAY_MIRROR_Y      false
+#define DISPLAY_MIRROR_X      true   // 与 Y 同时翻转 = 屏幕旋转 180°
+#define DISPLAY_MIRROR_Y      true
 #define DISPLAY_SWAP_XY       true
 #define DISPLAY_INVERT_COLOR  true
 #define DISPLAY_RGB_ORDER     LCD_RGB_ELEMENT_ORDER_BGR
