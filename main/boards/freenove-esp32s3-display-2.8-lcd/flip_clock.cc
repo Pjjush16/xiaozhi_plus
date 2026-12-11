@@ -411,6 +411,10 @@ void FlipClock::Start() {
             ESP_LOGI(TAG, "Auto theme timer started");
         }
     }
+
+    // 从别的页面切回来时，时间可能已经跨过 07:00 / 19:00，
+    // 先用当前时间校正一次主题，别等 30 秒后的第一次定时器。
+    UpdateAutoTheme();
 }
 
 void FlipClock::ThemeTimerCallback(void* arg) {
