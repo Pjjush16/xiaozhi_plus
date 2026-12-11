@@ -522,10 +522,16 @@ void FlipClock::DrawSecondFlap(SecondView& view, int32_t angle) {
     // 之外在 RGB565 快照里会带黑像素；这里不裁成透明，而是直接用
     // 当前帧的阴影色填满四个角，翻起来不会出现方形黑角。
     const float shade = 1.0f - (0.42f / 4.0f) * sin_t;
-    lv_color32_t corner = back;
-    corner.blue = static_cast<uint8_t>(back.blue * shade);
-    corner.green = static_cast<uint8_t>(back.green * shade);
-    corner.red = static_cast<uint8_t>(back.red * shade);
+    // 圆角外不是用 tile 的白色，而是用秒牌所在卡片的底色（灰色背板），
+    // 再跟着翻板阴影一起压暗；这样方角会融进背板，看起来仍是圆角。
+    lv_obj_t* backdrop_obj = lv_obj_get_parent(view.tile);
+    lv_color_t backdrop_color = backdrop_obj != nullptr
+        ? lv_obj_get_style_bg_color(backdrop_obj, LV_PART_MAIN)
+        : lv_obj_get_style_bg_color(view.tile, LV_PART_MAIN);
+    lv_color32_t corner = lv_color_to_32(backdrop_color, LV_OPA_COVER);
+    corner.blue = static_cast<uint8_t>(corner.blue * shade);
+    corner.green = static_cast<uint8_t>(corner.green * shade);
+    corner.red = static_cast<uint8_t>(corner.red * shade);
     corner.alpha = LV_OPA_COVER;
 
     for (int sy = 0; sy < src_h; sy++) {
@@ -542,7 +548,8 @@ void FlipClock::DrawSecondFlap(SecondView& view, int32_t angle) {
             // 而不是让快照里的黑色透出来。
             const float px = static_cast<float>(dx) + 0.5f;
             const float py = static_cast<float>(dy) + 0.5f;
-            const float rad = 5.0f;
+            // 比 tile 的 radius=5 多留 1px，盖住快照边缘的抗锯齿黑边。
+            const float rad = 6.0f;
             const float cx = px < rad ? rad : (px > static_cast<float>(w) - rad ? static_cast<float>(w) - rad : px);
             const float cy = py < rad ? rad : (py > static_cast<float>(h) - rad ? static_cast<float>(h) - rad : py);
             if ((px - cx) * (px - cx) + (py - cy) * (py - cy) > rad * rad) {
