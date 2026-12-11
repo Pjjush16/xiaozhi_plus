@@ -310,9 +310,10 @@ private:
         PageManager::GetInstance().RegisterPage(
             PageId::FLIP_CLOCK,
             []() -> lv_obj_t* {
-                auto* screen = FlipClock::GetInstance().Create();
+                return FlipClock::GetInstance().Create();
+            },
+            [](lv_obj_t* screen) {
                 FlipClock::GetInstance().Start();
-                return screen;
             },
             [](lv_obj_t* screen) {
                 FlipClock::GetInstance().Stop();
@@ -323,9 +324,10 @@ private:
         PageManager::GetInstance().RegisterPage(
             PageId::MUSIC_PLAYER,
             []() -> lv_obj_t* {
-                auto* screen = MusicPlayer::GetInstance().Create();
+                return MusicPlayer::GetInstance().Create();
+            },
+            [](lv_obj_t* screen) {
                 MusicPlayer::GetInstance().Start();
-                return screen;
             },
             [](lv_obj_t* screen) {
                 MusicPlayer::GetInstance().Stop();

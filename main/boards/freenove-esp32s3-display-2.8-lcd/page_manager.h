@@ -31,11 +31,13 @@ public:
     // 获取页面名称
     static const char* GetPageName(PageId page);
 
-    // 注册页面创建/销毁回调
+    // 注册页面创建、进入、离开回调
     using PageCreateFunc = std::function<lv_obj_t*()>;
-    using PageDestroyFunc = std::function<void(lv_obj_t*)>;
+    using PageLifecycleFunc = std::function<void(lv_obj_t*)>;
 
-    void RegisterPage(PageId page, PageCreateFunc create, PageDestroyFunc destroy = nullptr);
+    void RegisterPage(PageId page, PageCreateFunc create,
+                      PageLifecycleFunc on_enter = nullptr,
+                      PageLifecycleFunc on_leave = nullptr);
 
     // 供唤醒词回调使用：当唤醒词触发时切回小智页面
     void OnWakeWordTriggered();
@@ -49,7 +51,8 @@ private:
 
     struct PageInfo {
         PageCreateFunc create;
-        PageDestroyFunc destroy;
+        PageLifecycleFunc on_enter;
+        PageLifecycleFunc on_leave;
         lv_obj_t* screen = nullptr;
     };
 

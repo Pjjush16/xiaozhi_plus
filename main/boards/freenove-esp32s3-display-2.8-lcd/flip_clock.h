@@ -32,6 +32,8 @@ private:
         lv_obj_t* panel_bottom = nullptr;  // 旧数字的盖板（下半）
         lv_obj_t* old_top = nullptr;
         lv_obj_t* old_bottom = nullptr;
+        lv_obj_t* shade_top = nullptr;     // 翻页过程中的动态阴影
+        lv_obj_t* shade_bottom = nullptr;
         lv_anim_t anim_top{};
         lv_anim_t anim_bottom{};
         char prev[4] = "00";
@@ -64,6 +66,7 @@ private:
     lv_obj_t* CreateStage(lv_obj_t* card, int y, int h);
     void BuildCard(CardView& view, lv_obj_t* card);
     void UpdateCard(CardView& view, const char* text, bool animate);
+    void ResetCardAnimation(CardView& view);
 
     static void FoldTopExec(void* obj, int32_t value);
     static void FoldBottomExec(void* obj, int32_t value);

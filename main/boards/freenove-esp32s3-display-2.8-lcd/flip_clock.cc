@@ -23,7 +23,10 @@ constexpr int kCardX = (kScreenW - (kCardW * 2 + kCardGap)) / 2;
 constexpr int kSeamY = kCardH / 2;
 constexpr int kSecondsW = 24;
 constexpr int kSecondsH = 28;
-constexpr uint32_t kFoldTime = 160;  // 单半张翻页时长（毫秒）
+// 一张牌从 0° 折到 90° 的时长。上下两半同时收向折线，
+// 下半略快一点，保证上半的结束回调一定是最后一个。
+constexpr uint32_t kFoldTopTime = 260;
+constexpr uint32_t kFoldBottomTime = 240;
 }
 
 lv_obj_t* FlipClock::CreateCard(lv_obj_t* parent, int x, int y, int w, int h) {
@@ -86,6 +89,20 @@ void FlipClock::BuildCard(CardView& view, lv_obj_t* card) {
     lv_obj_set_style_text_align(view.old_top, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(view.old_top, LV_ALIGN_CENTER, 0, half / 2);
 
+    // 上半张绕底边（中线）做纵向压缩，文字会跟着被压扁，而不是被裁掉。
+    lv_obj_set_style_transform_pivot_x(view.panel_top, kCardW / 2, 0);
+    lv_obj_set_style_transform_pivot_y(view.panel_top, half, 0);
+    lv_obj_set_style_transform_scale_y(view.panel_top, 256, 0);
+
+    view.shade_top = lv_obj_create(view.panel_top);
+    lv_obj_remove_style_all(view.shade_top);
+    lv_obj_set_pos(view.shade_top, 0, 0);
+    lv_obj_set_size(view.shade_top, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_bg_color(view.shade_top, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(view.shade_top, LV_OPA_TRANSP, 0);
+    lv_obj_add_flag(view.shade_top, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_user_data(view.panel_top, view.shade_top);
+
     view.panel_bottom = lv_obj_create(bottom_stage);
     lv_obj_set_pos(view.panel_bottom, 0, 0);
     lv_obj_set_size(view.panel_bottom, kCardW, half);
@@ -98,37 +115,81 @@ void FlipClock::BuildCard(CardView& view, lv_obj_t* card) {
     lv_obj_set_style_text_align(view.old_bottom, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_align(view.old_bottom, LV_ALIGN_CENTER, 0, -half / 2);
 
+    // 下半张绕上边（中线）做纵向压缩。
+    lv_obj_set_style_transform_pivot_x(view.panel_bottom, kCardW / 2, 0);
+    lv_obj_set_style_transform_pivot_y(view.panel_bottom, 0, 0);
+    lv_obj_set_style_transform_scale_y(view.panel_bottom, 256, 0);
+
+    view.shade_bottom = lv_obj_create(view.panel_bottom);
+    lv_obj_remove_style_all(view.shade_bottom);
+    lv_obj_set_pos(view.shade_bottom, 0, 0);
+    lv_obj_set_size(view.shade_bottom, LV_PCT(100), LV_PCT(100));
+    lv_obj_set_style_bg_color(view.shade_bottom, lv_color_black(), 0);
+    lv_obj_set_style_bg_opa(view.shade_bottom, LV_OPA_TRANSP, 0);
+    lv_obj_add_flag(view.shade_bottom, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_user_data(view.panel_bottom, view.shade_bottom);
+
     lv_obj_add_flag(view.panel_top, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(view.panel_bottom, LV_OBJ_FLAG_HIDDEN);
 }
 
 void FlipClock::FoldTopExec(void* obj, int32_t value) {
-    // value 是剩余高度：90 -> 0；底边贴着折线，所以 y 跟着下移。
-    // 旧数字钉在折线上，盖板往下收，文字被逐步吃掉，像翻下来一样。
+    // value 是纵向缩放系数：256 = 原始高度，1 = 几乎压成一条线。
+    // 绕底边（折线）压缩，数字会真的变扁，而不是被裁掉。
     lv_obj_t* panel = static_cast<lv_obj_t*>(obj);
-    lv_obj_set_height(panel, value);
-    lv_obj_set_y(panel, kSeamY - value);
-    lv_obj_t* label = lv_obj_get_child(panel, 0);
-    if (label != nullptr) {
-        lv_obj_align(label, LV_ALIGN_CENTER, 0, value / 2);
+    lv_obj_set_style_transform_scale_y(panel, value, 0);
+
+    lv_obj_t* shade = static_cast<lv_obj_t*>(lv_obj_get_user_data(panel));
+    if (shade != nullptr) {
+        lv_opa_t opa = static_cast<lv_opa_t>(((256 - value) * 110) / 256);
+        lv_obj_set_style_bg_opa(shade, opa, 0);
     }
 }
 
 void FlipClock::FoldBottomExec(void* obj, int32_t value) {
     lv_obj_t* panel = static_cast<lv_obj_t*>(obj);
-    lv_obj_set_height(panel, value);
-    lv_obj_t* label = lv_obj_get_child(panel, 0);
-    if (label != nullptr) {
-        lv_obj_align(label, LV_ALIGN_CENTER, 0, -value / 2);
+    lv_obj_set_style_transform_scale_y(panel, value, 0);
+
+    lv_obj_t* shade = static_cast<lv_obj_t*>(lv_obj_get_user_data(panel));
+    if (shade != nullptr) {
+        lv_opa_t opa = static_cast<lv_opa_t>(((256 - value) * 80) / 256);
+        lv_obj_set_style_bg_opa(shade, opa, 0);
     }
 }
 
 void FlipClock::FoldDone(lv_anim_t* anim) {
-    // 盖板收完后高度已经是 0，看不见了；这里只负责把 busy 放开。
     CardView* view = static_cast<CardView*>(lv_anim_get_user_data(anim));
-    if (view != nullptr && anim == &view->anim_top) {
-        view->busy = false;
+    if (view == nullptr || anim != &view->anim_top) {
+        return;
     }
+
+    // 上半张的时长比下半张长，回调到这里时两半都已经贴到折线了。
+    lv_obj_set_style_transform_scale_y(view->panel_top, 256, 0);
+    lv_obj_set_style_transform_scale_y(view->panel_bottom, 256, 0);
+    lv_obj_set_style_bg_opa(view->shade_top, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_bg_opa(view->shade_bottom, LV_OPA_TRANSP, 0);
+    lv_obj_add_flag(view->panel_top, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(view->panel_bottom, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(view->shade_top, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(view->shade_bottom, LV_OBJ_FLAG_HIDDEN);
+    view->busy = false;
+}
+
+void FlipClock::ResetCardAnimation(CardView& view) {
+    if (view.busy) {
+        lv_anim_del(view.panel_top, FoldTopExec);
+        lv_anim_del(view.panel_bottom, FoldBottomExec);
+        view.busy = false;
+    }
+
+    lv_obj_set_style_transform_scale_y(view.panel_top, 256, 0);
+    lv_obj_set_style_transform_scale_y(view.panel_bottom, 256, 0);
+    lv_obj_set_style_bg_opa(view.shade_top, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_bg_opa(view.shade_bottom, LV_OPA_TRANSP, 0);
+    lv_obj_add_flag(view.panel_top, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(view.panel_bottom, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(view.shade_top, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(view.shade_bottom, LV_OBJ_FLAG_HIDDEN);
 }
 
 void FlipClock::UpdateCard(CardView& view, const char* text, bool animate) {
@@ -138,14 +199,7 @@ void FlipClock::UpdateCard(CardView& view, const char* text, bool animate) {
 
     // 动画没走完又来了新值：直接取消动画、跳到新数字，别让两套动画打架。
     if (view.busy) {
-        lv_anim_del(view.panel_top, FoldTopExec);
-        lv_anim_del(view.panel_bottom, FoldBottomExec);
-        lv_obj_set_height(view.panel_top, kSeamY);
-        lv_obj_set_y(view.panel_top, 0);
-        lv_obj_set_height(view.panel_bottom, kSeamY);
-        lv_obj_add_flag(view.panel_top, LV_OBJ_FLAG_HIDDEN);
-        lv_obj_add_flag(view.panel_bottom, LV_OBJ_FLAG_HIDDEN);
-        view.busy = false;
+        ResetCardAnimation(view);
         animate = false;
     }
 
@@ -161,34 +215,34 @@ void FlipClock::UpdateCard(CardView& view, const char* text, bool animate) {
     lv_label_set_text(view.old_top, view.prev);
     lv_label_set_text(view.old_bottom, view.prev);
 
-    lv_obj_set_height(view.panel_top, kSeamY);
-    lv_obj_set_y(view.panel_top, 0);
-    lv_obj_set_height(view.panel_bottom, kSeamY);
-    lv_obj_set_y(view.panel_bottom, 0);
+    // 两半都从完整高度开始，分别绕下边、上边压向折线。
+    lv_obj_set_style_transform_scale_y(view.panel_top, 256, 0);
+    lv_obj_set_style_transform_scale_y(view.panel_bottom, 256, 0);
+    lv_obj_set_style_bg_opa(view.shade_top, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_bg_opa(view.shade_bottom, LV_OPA_TRANSP, 0);
     lv_obj_align(view.old_top, LV_ALIGN_CENTER, 0, kSeamY / 2);
     lv_obj_align(view.old_bottom, LV_ALIGN_CENTER, 0, -kSeamY / 2);
     lv_obj_clear_flag(view.panel_top, LV_OBJ_FLAG_HIDDEN);
     lv_obj_clear_flag(view.panel_bottom, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(view.shade_top, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(view.shade_bottom, LV_OBJ_FLAG_HIDDEN);
     view.busy = true;
 
-    // 下半张先折起（露出新数字的下半），160ms 后上半张再折下来。
+    // 下半张稍快，260ms 时上半张结束并统一隐藏两半。
     lv_anim_init(&view.anim_bottom);
     lv_anim_set_var(&view.anim_bottom, view.panel_bottom);
     lv_anim_set_exec_cb(&view.anim_bottom, FoldBottomExec);
-    lv_anim_set_values(&view.anim_bottom, kSeamY, 0);
-    lv_anim_set_time(&view.anim_bottom, kFoldTime);
-    lv_anim_set_path_cb(&view.anim_bottom, lv_anim_path_ease_in);
-    lv_anim_set_user_data(&view.anim_bottom, &view);
-    lv_anim_set_ready_cb(&view.anim_bottom, FoldDone);
+    lv_anim_set_values(&view.anim_bottom, 256, 1);
+    lv_anim_set_time(&view.anim_bottom, kFoldBottomTime);
+    lv_anim_set_path_cb(&view.anim_bottom, lv_anim_path_ease_in_out);
     lv_anim_start(&view.anim_bottom);
 
     lv_anim_init(&view.anim_top);
     lv_anim_set_var(&view.anim_top, view.panel_top);
     lv_anim_set_exec_cb(&view.anim_top, FoldTopExec);
-    lv_anim_set_values(&view.anim_top, kSeamY, 0);
-    lv_anim_set_time(&view.anim_top, kFoldTime);
-    lv_anim_set_delay(&view.anim_top, kFoldTime);
-    lv_anim_set_path_cb(&view.anim_top, lv_anim_path_ease_out);
+    lv_anim_set_values(&view.anim_top, 256, 1);
+    lv_anim_set_time(&view.anim_top, kFoldTopTime);
+    lv_anim_set_path_cb(&view.anim_top, lv_anim_path_ease_in_out);
     lv_anim_set_user_data(&view.anim_top, &view);
     lv_anim_set_ready_cb(&view.anim_top, FoldDone);
     lv_anim_start(&view.anim_top);
@@ -260,8 +314,9 @@ lv_obj_t* FlipClock::Create() {
 
     // 初始化 SNTP 时间同步
     esp_sntp_setoperatingmode(SNTP_OPMODE_POLL);
-    esp_sntp_setservername(0, "pool.ntp.org");
-    esp_sntp_setservername(1, "ntp.aliyun.com");
+    // 国内网络优先走阿里云，公共池只做兜底，避免国际出口慢导致开机长时间显示占位符。
+    esp_sntp_setservername(0, "ntp.aliyun.com");
+    esp_sntp_setservername(1, "pool.ntp.org");
     sntp_init();
 
     // 设置时区为北京时间
@@ -399,6 +454,17 @@ void FlipClock::Stop() {
         lv_timer_del(timer_);
         timer_ = nullptr;
     }
+
+    if (theme_timer_) {
+        esp_timer_stop(theme_timer_);
+        esp_timer_delete(theme_timer_);
+        theme_timer_ = nullptr;
+    }
+
+    ResetCardAnimation(hour_view_);
+    ResetCardAnimation(minute_view_);
+    clock_started_ = false;
+    ESP_LOGI(TAG, "Flip clock timer stopped");
 }
 
 void FlipClock::TimerCallback(lv_timer_t* timer) {

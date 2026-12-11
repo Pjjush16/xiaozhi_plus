@@ -9,11 +9,13 @@ void PageManager::Init(lv_obj_t* xiaozhi_screen) {
     ESP_LOGI(TAG, "PageManager initialized with xiaozhi screen");
 }
 
-void PageManager::RegisterPage(PageId page, PageCreateFunc create, PageDestroyFunc destroy) {
+void PageManager::RegisterPage(PageId page, PageCreateFunc create,
+                               PageLifecycleFunc on_enter, PageLifecycleFunc on_leave) {
     int idx = static_cast<int>(page);
     if (idx >= 0 && idx < static_cast<int>(PageId::PAGE_COUNT)) {
         pages_[idx].create = create;
-        pages_[idx].destroy = destroy;
+        pages_[idx].on_enter = on_enter;
+        pages_[idx].on_leave = on_leave;
     }
 }
 
@@ -28,6 +30,14 @@ void PageManager::DoSwitch(PageId page) {
     if (page == current_page_) return;
 
     ESP_LOGI(TAG, "Switching to page: %s", GetPageName(page));
+
+    // 离开当前自定义页时先停掉它的定时器/动画，页面对象保留，下次直接复用。
+    if (current_page_ != PageId::XIAOZHI) {
+        auto& old = pages_[static_cast<int>(current_page_)];
+        if (old.on_leave && old.screen) {
+            old.on_leave(old.screen);
+        }
+    }
 
     if (page == PageId::XIAOZHI) {
         // 切回小智主页面
@@ -59,6 +69,9 @@ void PageManager::DoSwitch(PageId page) {
     // 切换到新页面
     lv_screen_load(info.screen);
     current_page_ = page;
+    if (info.on_enter) {
+        info.on_enter(info.screen);
+    }
 }
 
 void PageManager::OnWakeWordTriggered() {
