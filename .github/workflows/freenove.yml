@@ -19,7 +19,7 @@ jobs:
         shell: bash
         run: |
           . "$IDF_PATH/export.sh"
-          python scripts/build.py freenove-esp32s3-display-2.8-lcd --name freenove-esp32s3-display-2.8-lcd --language zh-CN
+          python scripts/build.py freenove-esp32s3-display-2.8-lcd --name freenove-esp32s3-display-2.8-lcd --language zh-CN --wake-word xiaozhixiaozhi
 
       - name: Upload firmware artifact
         uses: actions/upload-artifact@v4

@@ -120,6 +120,35 @@ void SingleLed::OnBlinkTimer() {
 }
 
 
+void SingleLed::StartClockBlink() {
+    if (led_strip_ == nullptr) {
+        return;
+    }
+
+    std::lock_guard<std::mutex> lock(mutex_);
+    esp_timer_stop(blink_timer_);
+
+    // 进入时钟页立刻点亮，之后每 1 秒翻转一次：亮 1 秒、灭 1 秒。
+    // blink_counter_ 从 -1 开始，第一次定时器回调把它减成偶数并熄灭。
+    r_ = 0;
+    g_ = 0;
+    b_ = 12;
+    blink_counter_ = -1;
+    blink_interval_ms_ = 1000;
+    esp_timer_start_periodic(blink_timer_, 1000 * 1000ULL);
+    led_strip_set_pixel(led_strip_, 0, r_, g_, b_);
+    led_strip_refresh(led_strip_);
+}
+
+void SingleLed::SetClockBlink(bool enabled) {
+    clock_blink_enabled_ = enabled;
+    if (!enabled) {
+        TurnOff();
+        return;
+    }
+    StartClockBlink();
+}
+
 void SingleLed::OnStateChanged() {
     auto& app = Application::GetInstance();
     auto device_state = app.GetDeviceState();
@@ -133,7 +162,11 @@ void SingleLed::OnStateChanged() {
             StartContinuousBlink(500);
             break;
         case kDeviceStateIdle:
-            TurnOff();
+            if (clock_blink_enabled_.load()) {
+                StartClockBlink();
+            } else {
+                TurnOff();
+            }
             break;
         case kDeviceStateConnecting:
             SetColor(0, 0, DEFAULT_BRIGHTNESS);

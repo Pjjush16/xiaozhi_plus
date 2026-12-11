@@ -445,21 +445,253 @@ lv_obj_t* FlipClock::CreateSeam(lv_obj_t* card, int y) {
     return seam;
 }
 
-lv_obj_t* FlipClock::CreateSecondsTile(lv_obj_t* parent, int x, int y) {
+void FlipClock::BuildSecond(SecondView& view, lv_obj_t* parent, int x, int y) {
     lv_obj_t* tile = lv_obj_create(parent);
+    view.tile = tile;
     lv_obj_set_pos(tile, x, y);
     lv_obj_set_size(tile, kSecondsW, kSecondsH);
     lv_obj_set_style_radius(tile, 5, 0);
+    lv_obj_set_style_clip_corner(tile, true, 0);
     lv_obj_set_style_border_width(tile, 0, 0);
     lv_obj_set_style_pad_all(tile, 0, 0);
     lv_obj_clear_flag(tile, LV_OBJ_FLAG_SCROLLABLE);
 
-    lv_obj_t* label = lv_label_create(tile);
-    lv_obj_set_style_text_font(label, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_center(label);
-    lv_label_set_text(label, "0");
-    return label;
+    // 底层显示新数字，旧数字只在拍快照时露出来。
+    view.base = lv_label_create(tile);
+    lv_obj_set_style_text_font(view.base, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_align(view.base, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_center(view.base);
+    lv_label_set_text(view.base, "0");
+
+    view.old = lv_label_create(tile);
+    lv_obj_set_style_text_font(view.old, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_align(view.old, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_center(view.old);
+    lv_label_set_text(view.old, "0");
+    lv_obj_add_flag(view.old, LV_OBJ_FLAG_HIDDEN);
+
+    // 迷你翻板：24x28 的 ARGB 画布，透明区域不会挡住秒牌背景。
+    view.flap_buf = static_cast<uint8_t*>(heap_caps_malloc(
+        kSecondsW * kSecondsH * 4 + 1024, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (view.flap_buf != nullptr) {
+        view.flap_canvas = lv_canvas_create(tile);
+        lv_canvas_set_buffer(view.flap_canvas, view.flap_buf, kSecondsW, kSecondsH,
+                             LV_COLOR_FORMAT_ARGB8888);
+        lv_obj_set_pos(view.flap_canvas, 0, 0);
+        lv_obj_set_size(view.flap_canvas, kSecondsW, kSecondsH);
+        lv_obj_set_style_bg_opa(view.flap_canvas, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(view.flap_canvas, 0, 0);
+        lv_obj_set_style_radius(view.flap_canvas, 0, 0);
+        lv_obj_set_style_pad_all(view.flap_canvas, 0, 0);
+        lv_obj_clear_flag(view.flap_canvas, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_user_data(view.flap_canvas, &view);
+        lv_obj_move_foreground(view.flap_canvas);
+        memset(view.flap_buf, 0, kSecondsW * kSecondsH * 4);
+        lv_obj_add_flag(view.flap_canvas, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        ESP_LOGE(TAG, "No PSRAM for second flap canvas");
+    }
+}
+
+void FlipClock::DrawSecondFlap(SecondView& view, int32_t angle) {
+    if (view.flap_canvas == nullptr || view.flap_buf == nullptr ||
+        view.old_snapshot == nullptr) {
+        return;
+    }
+
+    const int w = kSecondsW;
+    const int h = kSecondsH;
+    const int half = h / 2;
+    const int src_w = view.old_snapshot->header.w;
+    const int src_h = view.old_snapshot->header.h;
+    const uint32_t src_stride = view.old_snapshot->header.stride;
+    const uint16_t* src = reinterpret_cast<const uint16_t*>(view.old_snapshot->data);
+    const int back_w = view.back_snapshot ? view.back_snapshot->header.w : 0;
+    const int back_h = view.back_snapshot ? view.back_snapshot->header.h : 0;
+    const uint32_t back_stride = view.back_snapshot ? view.back_snapshot->header.stride : 0;
+    const uint16_t* back_src = view.back_snapshot
+        ? reinterpret_cast<const uint16_t*>(view.back_snapshot->data) : nullptr;
+    const uint32_t dst_stride = lv_draw_buf_width_to_stride(w, LV_COLOR_FORMAT_ARGB8888);
+    lv_color32_t* dst = reinterpret_cast<lv_color32_t*>(view.flap_buf);
+
+    memset(dst, 0, dst_stride * h);
+
+    const float theta = static_cast<float>(angle) * 3.1415926f / 180.0f;
+    const float sin_t = sinf(theta);
+    const float cos_t = cosf(theta);
+    const lv_color32_t back =
+        lv_color_to_32(lv_obj_get_style_bg_color(view.tile, LV_PART_MAIN), LV_OPA_COVER);
+    const float shade = 1.0f - 0.42f * sin_t;
+
+    for (int sy = 0; sy < src_h; sy++) {
+        int dy = static_cast<int>(half + (sy - half) * cos_t + 0.5f);
+        if (dy < 0) dy = 0;
+        if (dy >= h) dy = h - 1;
+
+        const float t = static_cast<float>(half - sy) / static_cast<float>(half);
+        const float width_scale = 1.0f + 0.12f * sin_t * t;
+
+        lv_color32_t* row = dst + dy * static_cast<int>(dst_stride / 4);
+        for (int dx = 0; dx < w; dx++) {
+            const uint16_t* sample_src = src;
+            int sample_w = src_w;
+            int sample_h = src_h;
+            uint32_t sample_stride = src_stride;
+            int sample_y = sy;
+            if (angle > 90) {
+                if (back_src != nullptr) {
+                    sample_src = back_src;
+                    sample_w = back_w;
+                    sample_h = back_h;
+                    sample_stride = back_stride;
+                    sample_y = back_h - 1 - sy;
+                } else {
+                    sample_src = nullptr;
+                }
+            }
+
+            lv_color32_t c;
+            if (sample_src != nullptr) {
+                int sx = static_cast<int>(half + (dx - half) / width_scale + 0.5f);
+                if (sx < 0 || sx >= sample_w || sample_y < 0 || sample_y >= sample_h) {
+                    continue;
+                }
+                uint16_t pixel = sample_src[sample_y * static_cast<int>(sample_stride / 2) + sx];
+                uint8_t r = static_cast<uint8_t>(((pixel >> 11) & 0x1f) * 255 / 31);
+                uint8_t g = static_cast<uint8_t>(((pixel >> 5) & 0x3f) * 255 / 63);
+                uint8_t b = static_cast<uint8_t>((pixel & 0x1f) * 255 / 31);
+                c.blue = static_cast<uint8_t>(b * shade);
+                c.green = static_cast<uint8_t>(g * shade);
+                c.red = static_cast<uint8_t>(r * shade);
+            } else {
+                c = back;
+                c.blue = static_cast<uint8_t>(c.blue * shade);
+                c.green = static_cast<uint8_t>(c.green * shade);
+                c.red = static_cast<uint8_t>(c.red * shade);
+            }
+            c.alpha = LV_OPA_COVER;
+            row[dx] = c;
+        }
+    }
+
+    lv_obj_invalidate(view.flap_canvas);
+}
+
+void FlipClock::FoldSecondExec(void* obj, int32_t value) {
+    lv_obj_t* canvas = static_cast<lv_obj_t*>(obj);
+    SecondView* view = static_cast<SecondView*>(lv_obj_get_user_data(canvas));
+    if (view == nullptr) {
+        return;
+    }
+    DrawSecondFlap(*view, value);
+}
+
+void FlipClock::FoldSecondDone(lv_anim_t* anim) {
+    SecondView* view = static_cast<SecondView*>(lv_anim_get_user_data(anim));
+    if (view == nullptr) {
+        return;
+    }
+
+    if (view->old_snapshot != nullptr) {
+        lv_draw_buf_destroy(view->old_snapshot);
+        view->old_snapshot = nullptr;
+    }
+    if (view->back_snapshot != nullptr) {
+        lv_draw_buf_destroy(view->back_snapshot);
+        view->back_snapshot = nullptr;
+    }
+    if (view->flap_canvas != nullptr) {
+        lv_obj_add_flag(view->flap_canvas, LV_OBJ_FLAG_HIDDEN);
+    }
+    lv_obj_clear_flag(view->base, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(view->old, LV_OBJ_FLAG_HIDDEN);
+    view->busy = false;
+}
+
+void FlipClock::ResetSecond(SecondView& view) {
+    if (view.flap_canvas != nullptr) {
+        lv_anim_del(view.flap_canvas, FoldSecondExec);
+        lv_obj_add_flag(view.flap_canvas, LV_OBJ_FLAG_HIDDEN);
+    }
+    if (view.old_snapshot != nullptr) {
+        lv_draw_buf_destroy(view.old_snapshot);
+        view.old_snapshot = nullptr;
+    }
+    if (view.back_snapshot != nullptr) {
+        lv_draw_buf_destroy(view.back_snapshot);
+        view.back_snapshot = nullptr;
+    }
+    lv_obj_clear_flag(view.base, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(view.old, LV_OBJ_FLAG_HIDDEN);
+    view.busy = false;
+}
+
+void FlipClock::UpdateSecond(SecondView& view, int digit, bool animate) {
+    if (view.tile == nullptr || view.base == nullptr) {
+        return;
+    }
+
+    char text[2];
+    snprintf(text, sizeof(text), "%d", digit);
+    if (strncmp(view.prev, text, 1) == 0) {
+        return;
+    }
+
+    if (view.busy) {
+        ResetSecond(view);
+        animate = false;
+    }
+
+    if (!animate || view.flap_canvas == nullptr) {
+        lv_label_set_text(view.base, text);
+        lv_obj_add_flag(view.old, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(view.base, LV_OBJ_FLAG_HIDDEN);
+        snprintf(view.prev, sizeof(view.prev), "%s", text);
+        return;
+    }
+
+    // 先拍旧数字整块，再拍新数字整块。旧快照作为翻板正面，
+    // 新快照在 90° 后作为背面，翻板就不会出现“空白再写字”。
+    lv_label_set_text(view.old, view.prev);
+    lv_obj_clear_flag(view.old, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(view.base, LV_OBJ_FLAG_HIDDEN);
+    view.old_snapshot = lv_snapshot_take(view.tile, LV_COLOR_FORMAT_RGB565);
+
+    lv_obj_add_flag(view.old, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(view.base, LV_OBJ_FLAG_HIDDEN);
+    view.back_snapshot = lv_snapshot_take(view.tile, LV_COLOR_FORMAT_RGB565);
+
+    if (view.old_snapshot == nullptr || view.back_snapshot == nullptr) {
+        if (view.old_snapshot != nullptr) {
+            lv_draw_buf_destroy(view.old_snapshot);
+            view.old_snapshot = nullptr;
+        }
+        if (view.back_snapshot != nullptr) {
+            lv_draw_buf_destroy(view.back_snapshot);
+            view.back_snapshot = nullptr;
+        }
+        lv_obj_add_flag(view.old, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_clear_flag(view.base, LV_OBJ_FLAG_HIDDEN);
+        snprintf(view.prev, sizeof(view.prev), "%s", text);
+        return;
+    }
+
+    lv_obj_move_foreground(view.flap_canvas);
+    lv_obj_clear_flag(view.flap_canvas, LV_OBJ_FLAG_HIDDEN);
+    DrawSecondFlap(view, 0);
+    view.busy = true;
+
+    lv_anim_init(&view.anim);
+    lv_anim_set_var(&view.anim, view.flap_canvas);
+    lv_anim_set_exec_cb(&view.anim, FoldSecondExec);
+    lv_anim_set_values(&view.anim, 0, 180);
+    lv_anim_set_time(&view.anim, 260);
+    lv_anim_set_path_cb(&view.anim, lv_anim_path_ease_in_out);
+    lv_anim_set_user_data(&view.anim, &view);
+    lv_anim_set_ready_cb(&view.anim, FoldSecondDone);
+    lv_anim_start(&view.anim);
+
+    snprintf(view.prev, sizeof(view.prev), "%s", text);
 }
 
 lv_obj_t* FlipClock::Create() {
@@ -486,11 +718,11 @@ lv_obj_t* FlipClock::Create() {
     lv_obj_align(weekday_label_, LV_ALIGN_TOP_RIGHT, -10, 8);
     lv_label_set_text(weekday_label_, "周五");
 
-    // 秒数放在右侧卡片右下角，和参考图一样做两个小翻牌。
-    sec_tens_label_ = CreateSecondsTile(minute_card, kCardW - kSecondsW * 2 - 10,
-                                       kCardH - kSecondsH - 10);
-    sec_ones_label_ = CreateSecondsTile(minute_card, kCardW - kSecondsW - 10,
-                                       kCardH - kSecondsH - 10);
+    // 秒数放在右侧卡片右下角，两个小翻牌各自带迷你翻页动画。
+    BuildSecond(sec_tens_view_, minute_card, kCardW - kSecondsW * 2 - 10,
+                kCardH - kSecondsH - 10);
+    BuildSecond(sec_ones_view_, minute_card, kCardW - kSecondsW - 10,
+                kCardH - kSecondsH - 10);
 
     // 中间的翻页折线最后创建，压在数字上方。
     hour_seam_ = CreateSeam(hour_card, kSeamY);
@@ -570,11 +802,14 @@ void FlipClock::ApplyTheme() {
     }
     lv_obj_set_style_text_font(weekday_label_, cjk_font ? cjk_font : &lv_font_montserrat_14, 0);
 
-    for (auto* label : {sec_tens_label_, sec_ones_label_}) {
-        lv_obj_t* tile = lv_obj_get_parent(label);
-        lv_obj_set_style_bg_color(tile, tile_bg, 0);
-        lv_obj_set_style_bg_opa(tile, LV_OPA_COVER, 0);
-        lv_obj_set_style_text_color(label, tile_text, 0);
+    for (auto* view : {&sec_tens_view_, &sec_ones_view_}) {
+        if (view->tile == nullptr) {
+            continue;
+        }
+        lv_obj_set_style_bg_color(view->tile, tile_bg, 0);
+        lv_obj_set_style_bg_opa(view->tile, LV_OPA_COVER, 0);
+        lv_obj_set_style_text_color(view->base, tile_text, 0);
+        lv_obj_set_style_text_color(view->old, tile_text, 0);
     }
 }
 
@@ -599,6 +834,12 @@ void FlipClock::Start() {
     // 从别的页面切回来时，时间可能已经跨过 07:00 / 19:00，
     // 先用当前时间校正一次主题，别等 30 秒后的第一次定时器。
     UpdateAutoTheme();
+
+    // 时钟页期间让背板蓝色小灯做 1 秒亮 / 1 秒灭的慢闪。
+    auto* led = Board::GetInstance().GetLed();
+    if (led != nullptr) {
+        led->SetClockBlink(true);
+    }
 }
 
 void FlipClock::ThemeTimerCallback(void* arg) {
@@ -638,6 +879,11 @@ void FlipClock::UpdateAutoTheme() {
 }
 
 void FlipClock::Stop() {
+    auto* led = Board::GetInstance().GetLed();
+    if (led != nullptr) {
+        led->SetClockBlink(false);
+    }
+
     if (timer_) {
         lv_timer_del(timer_);
         timer_ = nullptr;
@@ -651,6 +897,8 @@ void FlipClock::Stop() {
 
     ResetCardAnimation(hour_view_);
     ResetCardAnimation(minute_view_);
+    ResetSecond(sec_tens_view_);
+    ResetSecond(sec_ones_view_);
     clock_started_ = false;
     ESP_LOGI(TAG, "Flip clock timer stopped");
 }
@@ -672,8 +920,8 @@ void FlipClock::UpdateTime() {
         UpdateCard(minute_view_, "--", false);
         lv_label_set_text(date_label_, "---- -- --");
         lv_label_set_text(weekday_label_, "");
-        lv_label_set_text(sec_tens_label_, "0");
-        lv_label_set_text(sec_ones_label_, "0");
+        UpdateSecond(sec_tens_view_, 0, false);
+        UpdateSecond(sec_ones_view_, 0, false);
         return;
     }
 
@@ -685,6 +933,7 @@ void FlipClock::UpdateTime() {
     snprintf(minute_buf, sizeof(minute_buf), "%02d", timeinfo.tm_min);
 
     // 第一帧直接写值，之后分钟（或小时）变化才翻页。
+    const bool animate_seconds_tick = clock_started_;
     UpdateCard(hour_view_, hour_buf, clock_started_);
     UpdateCard(minute_view_, minute_buf, clock_started_);
     clock_started_ = true;
@@ -696,10 +945,6 @@ void FlipClock::UpdateTime() {
     lv_label_set_text(date_label_, date_buf);
     lv_label_set_text(weekday_label_, wdays[timeinfo.tm_wday]);
 
-    char sec_tens_buf[16];
-    char sec_ones_buf[16];
-    snprintf(sec_tens_buf, sizeof(sec_tens_buf), "%d", timeinfo.tm_sec / 10);
-    snprintf(sec_ones_buf, sizeof(sec_ones_buf), "%d", timeinfo.tm_sec % 10);
-    lv_label_set_text(sec_tens_label_, sec_tens_buf);
-    lv_label_set_text(sec_ones_label_, sec_ones_buf);
+    UpdateSecond(sec_tens_view_, timeinfo.tm_sec / 10, animate_seconds_tick);
+    UpdateSecond(sec_ones_view_, timeinfo.tm_sec % 10, animate_seconds_tick);
 }

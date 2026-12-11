@@ -16,6 +16,7 @@ public:
     virtual ~SingleLed();
 
     void OnStateChanged() override;
+    void SetClockBlink(bool enabled) override;
 
 private:
     std::mutex mutex_;
@@ -25,8 +26,10 @@ private:
     int blink_counter_ = 0;
     int blink_interval_ms_ = 0;
     esp_timer_handle_t blink_timer_ = nullptr;
+    std::atomic<bool> clock_blink_enabled_{false};
 
     void StartBlinkTask(int times, int interval_ms);
+    void StartClockBlink();
     void OnBlinkTimer();
 
     void BlinkOnce();

@@ -331,6 +331,23 @@ def _wake_word_sdkconfig_options(
 ) -> tuple[str, list[str], list[str]]:
     """Map a wake-word model to implementation and model Kconfig options."""
     normalized = wake_word.strip().casefold().replace("-", "_")
+    if normalized in {"xiaozhixiaozhi", "xiao_zhi_xiao_zhi"}:
+        # “小智小智”没有现成的 WakeNet 模型，用 MultiNet 自定义命令词实现。
+        # 这是本仓库 Freenove 板专用的别名，pinyin 按 Kconfig 要求空格分隔。
+        options = [
+            "CONFIG_WAKE_WORD_DISABLED=n",
+            "CONFIG_USE_ESP_WAKE_WORD=n",
+            "CONFIG_USE_AFE_WAKE_WORD=n",
+            "CONFIG_USE_CUSTOM_WAKE_WORD=y",
+            'CONFIG_CUSTOM_WAKE_WORD="xiao zhi xiao zhi"',
+            'CONFIG_CUSTOM_WAKE_WORD_DISPLAY="小智小智"',
+            "CONFIG_CUSTOM_WAKE_WORD_THRESHOLD=20",
+            "CONFIG_SR_MN_CN_MULTINET7_QUANT=y",
+        ]
+        return normalized, options, [
+            "CONFIG_USE_CUSTOM_WAKE_WORD",
+            "CONFIG_SR_MN_CN_MULTINET7_QUANT",
+        ]
     if normalized == "nihaoxiaozhi":
         normalized = (
             "wn9s_nihaoxiaozhi"

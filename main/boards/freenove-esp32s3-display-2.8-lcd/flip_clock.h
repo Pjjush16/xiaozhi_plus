@@ -47,6 +47,20 @@ private:
         bool busy = false;
     };
 
+    // 秒牌小翻页：24x28，数字太小不适合拆成四张卡，所以做一块迷你翻板。
+    struct SecondView {
+        lv_obj_t* tile = nullptr;
+        lv_obj_t* base = nullptr;
+        lv_obj_t* old = nullptr;
+        lv_obj_t* flap_canvas = nullptr;
+        uint8_t* flap_buf = nullptr;
+        lv_draw_buf_t* old_snapshot = nullptr;
+        lv_draw_buf_t* back_snapshot = nullptr;
+        lv_anim_t anim{};
+        char prev[2] = "0";
+        bool busy = false;
+    };
+
     lv_obj_t* screen_ = nullptr;
     CardView hour_view_;
     CardView minute_view_;
@@ -54,8 +68,8 @@ private:
     lv_obj_t* weekday_label_ = nullptr;
     lv_obj_t* hour_seam_ = nullptr;
     lv_obj_t* minute_seam_ = nullptr;
-    lv_obj_t* sec_tens_label_ = nullptr;
-    lv_obj_t* sec_ones_label_ = nullptr;
+    SecondView sec_tens_view_;
+    SecondView sec_ones_view_;
     lv_timer_t* timer_ = nullptr;
     esp_timer_handle_t theme_timer_ = nullptr;
 
@@ -81,7 +95,12 @@ private:
     static void FoldDone(lv_anim_t* anim);
 
     lv_obj_t* CreateSeam(lv_obj_t* card, int y);
-    lv_obj_t* CreateSecondsTile(lv_obj_t* parent, int x, int y);
+    void BuildSecond(SecondView& view, lv_obj_t* parent, int x, int y);
+    void UpdateSecond(SecondView& view, int digit, bool animate);
+    void ResetSecond(SecondView& view);
+    static void DrawSecondFlap(SecondView& view, int32_t angle);
+    static void FoldSecondExec(void* obj, int32_t value);
+    static void FoldSecondDone(lv_anim_t* anim);
 };
 
 #endif // FLIP_CLOCK_H
