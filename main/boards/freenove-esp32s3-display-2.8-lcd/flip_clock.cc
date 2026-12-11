@@ -259,8 +259,11 @@ void FlipClock::FoldBottomExec(void* obj, int32_t value) {
 }
 
 void FlipClock::FoldDone(lv_anim_t* anim) {
+    // LVGL 会把 lv_anim_t 复制到内部链表，ready_cb 拿到的是副本指针，
+    // 不能用 anim != &view->anim_top 判断，否则回调会永远提前返回：
+    // 第一轮翻完画布不隐藏，底部一直是空白；第二轮又因为 busy 被跳过。
     CardView* view = static_cast<CardView*>(lv_anim_get_user_data(anim));
-    if (view == nullptr || anim != &view->anim_top) {
+    if (view == nullptr) {
         return;
     }
 
