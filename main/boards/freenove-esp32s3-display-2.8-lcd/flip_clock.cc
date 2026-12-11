@@ -658,6 +658,9 @@ void FlipClock::UpdateSecond(SecondView& view, int digit, bool animate) {
     view.old_snapshot = lv_snapshot_take(view.tile, LV_COLOR_FORMAT_RGB565);
 
     lv_obj_add_flag(view.old, LV_OBJ_FLAG_HIDDEN);
+    // 关键：背面快照必须拍“新数字”。之前这里忘了先把 base 改成 text，
+    // 结果背面一直是 prev，动画结束后露出的还是旧数字（比如一直卡在 29）。
+    lv_label_set_text(view.base, text);
     lv_obj_clear_flag(view.base, LV_OBJ_FLAG_HIDDEN);
     view.back_snapshot = lv_snapshot_take(view.tile, LV_COLOR_FORMAT_RGB565);
 
