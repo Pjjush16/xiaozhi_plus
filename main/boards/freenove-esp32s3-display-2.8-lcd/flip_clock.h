@@ -37,8 +37,10 @@ private:
         // 真正带透视的上半翻板：先把旧上半张拍成快照，再逐行做投影采样。
         // LVGL 的软件后端不支持 3x3 矩阵，所以不能用 rotateX 的 CSS 做法。
         lv_obj_t* flap_canvas = nullptr;
+        lv_obj_t* bottom_stage = nullptr;
         uint8_t* flap_buf = nullptr;
         lv_draw_buf_t* old_snapshot = nullptr;
+        lv_draw_buf_t* new_bottom_snapshot = nullptr;
         lv_anim_t anim_top{};
         lv_anim_t anim_bottom{};
         char prev[4] = "00";

@@ -66,6 +66,7 @@ void FlipClock::BuildCard(CardView& view, lv_obj_t* card) {
 
     lv_obj_t* top_stage = CreateStage(card, 0, half);
     lv_obj_t* bottom_stage = CreateStage(card, half, half);
+    view.bottom_stage = bottom_stage;
 
     // 底下那层：新数字。整块数字的视觉中心在卡片中线（y=90），
     // 所以上半用 +45 偏移、下半用 -45 偏移，两半拼起来才是一个完整的数字。
@@ -181,6 +182,11 @@ void FlipClock::DrawFlap(CardView& view, int32_t angle) {
     const int src_h = view.old_snapshot->header.h;
     const uint32_t src_stride = view.old_snapshot->header.stride;
     const uint16_t* src = reinterpret_cast<const uint16_t*>(view.old_snapshot->data);
+    const int back_w = view.new_bottom_snapshot ? view.new_bottom_snapshot->header.w : 0;
+    const int back_h = view.new_bottom_snapshot ? view.new_bottom_snapshot->header.h : 0;
+    const uint32_t back_stride = view.new_bottom_snapshot ? view.new_bottom_snapshot->header.stride : 0;
+    const uint16_t* back_src = view.new_bottom_snapshot
+        ? reinterpret_cast<const uint16_t*>(view.new_bottom_snapshot->data) : nullptr;
     uint32_t dst_stride = lv_draw_buf_width_to_stride(w, LV_COLOR_FORMAT_ARGB8888);
     lv_color32_t* dst = reinterpret_cast<lv_color32_t*>(view.flap_buf);
 
@@ -209,23 +215,39 @@ void FlipClock::DrawFlap(CardView& view, int32_t angle) {
         lv_color32_t* row = dst + dy * static_cast<int>(dst_stride / 4);
         for (int dx = 0; dx < w; dx++) {
             lv_color32_t c;
+            const uint16_t* sample_src = src;
+            int sample_w = src_w;
+            int sample_h = src_h;
+            uint32_t sample_stride = src_stride;
+            int sample_y = sy;
             if (angle > 90) {
-                // 越过 90° 后看到的是翻板背面：没有旧数字，只有卡面颜色。
-                c = back;
-            } else {
+                // 90° 之后看到的是翻板背面。真实翻牌背面印的是新下半张，
+                // 不是空白色块；因为整块翻板已经上下颠倒，采样行也要翻转。
+                if (back_src != nullptr) {
+                    sample_src = back_src;
+                    sample_w = back_w;
+                    sample_h = back_h;
+                    sample_stride = back_stride;
+                    sample_y = back_h - 1 - sy;
+                } else {
+                    sample_src = nullptr;
+                }
+            }
+
+            if (sample_src != nullptr) {
                 int sx = static_cast<int>(half + (dx - half) / width_scale + 0.5f);
-                if (sx < 0 || sx >= src_w) {
+                if (sx < 0 || sx >= sample_w || sample_y < 0 || sample_y >= sample_h) {
                     continue;
                 }
-                uint16_t p = src[sy * static_cast<int>(src_stride / 2) + sx];
+                uint16_t p = sample_src[sample_y * static_cast<int>(sample_stride / 2) + sx];
                 uint8_t r = static_cast<uint8_t>(((p >> 11) & 0x1f) * 255 / 31);
                 uint8_t g = static_cast<uint8_t>(((p >> 5) & 0x3f) * 255 / 63);
                 uint8_t b = static_cast<uint8_t>((p & 0x1f) * 255 / 31);
                 c.blue = static_cast<uint8_t>(b * shade);
                 c.green = static_cast<uint8_t>(g * shade);
                 c.red = static_cast<uint8_t>(r * shade);
-            }
-            if (angle > 90) {
+            } else {
+                c = back;
                 c.blue = static_cast<uint8_t>(c.blue * shade);
                 c.green = static_cast<uint8_t>(c.green * shade);
                 c.red = static_cast<uint8_t>(c.red * shade);
@@ -271,6 +293,10 @@ void FlipClock::FoldDone(lv_anim_t* anim) {
         lv_draw_buf_destroy(view->old_snapshot);
         view->old_snapshot = nullptr;
     }
+    if (view->new_bottom_snapshot != nullptr) {
+        lv_draw_buf_destroy(view->new_bottom_snapshot);
+        view->new_bottom_snapshot = nullptr;
+    }
     if (view->flap_canvas != nullptr) {
         lv_obj_add_flag(view->flap_canvas, LV_OBJ_FLAG_HIDDEN);
     }
@@ -296,6 +322,10 @@ void FlipClock::ResetCardAnimation(CardView& view) {
     if (view.old_snapshot != nullptr) {
         lv_draw_buf_destroy(view.old_snapshot);
         view.old_snapshot = nullptr;
+    }
+    if (view.new_bottom_snapshot != nullptr) {
+        lv_draw_buf_destroy(view.new_bottom_snapshot);
+        view.new_bottom_snapshot = nullptr;
     }
     if (view.flap_canvas != nullptr) {
         lv_obj_add_flag(view.flap_canvas, LV_OBJ_FLAG_HIDDEN);
@@ -335,6 +365,22 @@ void FlipClock::UpdateCard(CardView& view, const char* text, bool animate) {
     lv_label_set_text(view.base_bottom, text);
     lv_label_set_text(view.old_top, view.prev);
     lv_label_set_text(view.old_bottom, view.prev);
+
+    // 先拍“新下半张”的快照，作为翻板背面的图案。
+    // 不拍整张卡，只拍下半 stage，避免把旧盖板、星期和秒数带进去。
+    if (view.new_bottom_snapshot != nullptr) {
+        lv_draw_buf_destroy(view.new_bottom_snapshot);
+        view.new_bottom_snapshot = nullptr;
+    }
+    lv_obj_add_flag(view.panel_bottom, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_flag(view.shade_bottom, LV_OBJ_FLAG_HIDDEN);
+    if (view.bottom_stage != nullptr) {
+        lv_obj_set_style_bg_color(view.bottom_stage,
+            lv_obj_get_style_bg_color(view.panel_bottom, LV_PART_MAIN), 0);
+        lv_obj_set_style_bg_opa(view.bottom_stage, LV_OPA_COVER, 0);
+        view.new_bottom_snapshot = lv_snapshot_take(view.bottom_stage, LV_COLOR_FORMAT_RGB565);
+        lv_obj_set_style_bg_opa(view.bottom_stage, LV_OPA_TRANSP, 0);
+    }
 
     // 先让旧上半张完整显示，才能把它拍成快照。
     lv_obj_set_style_transform_scale_y(view.panel_top, 256, 0);
