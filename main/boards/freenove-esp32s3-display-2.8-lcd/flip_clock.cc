@@ -518,6 +518,10 @@ void FlipClock::DrawSecondFlap(SecondView& view, int32_t angle) {
     const float cos_t = cosf(theta);
     const lv_color32_t back =
         lv_color_to_32(lv_obj_get_style_bg_color(view.tile, LV_PART_MAIN), LV_OPA_COVER);
+    // 秒牌阴影恢复到主时钟的 1/4，同时把迷你翻板的四个角按 tile 的
+    // 5px 圆角裁掉。RGB565 快照在圆角外是黑像素，不裁就会在翻转时
+    // 把圆角小方块露出成方形黑角。
+    const float shade = 1.0f - (0.42f / 4.0f) * sin_t;
 
     for (int sy = 0; sy < src_h; sy++) {
         int dy = static_cast<int>(half + (sy - half) * cos_t + 0.5f);
@@ -529,6 +533,16 @@ void FlipClock::DrawSecondFlap(SecondView& view, int32_t angle) {
 
         lv_color32_t* row = dst + dy * static_cast<int>(dst_stride / 4);
         for (int dx = 0; dx < w; dx++) {
+            // 与 tile 的 radius=5 对齐的圆角矩形遮罩，像素中心判定。
+            const float px = static_cast<float>(dx) + 0.5f;
+            const float py = static_cast<float>(dy) + 0.5f;
+            const float rad = 5.0f;
+            const float cx = px < rad ? rad : (px > static_cast<float>(w) - rad ? static_cast<float>(w) - rad : px);
+            const float cy = py < rad ? rad : (py > static_cast<float>(h) - rad ? static_cast<float>(h) - rad : py);
+            if ((px - cx) * (px - cx) + (py - cy) * (py - cy) > rad * rad) {
+                continue;
+            }
+
             const uint16_t* sample_src = src;
             int sample_w = src_w;
             int sample_h = src_h;
@@ -556,11 +570,14 @@ void FlipClock::DrawSecondFlap(SecondView& view, int32_t angle) {
                 uint8_t r = static_cast<uint8_t>(((pixel >> 11) & 0x1f) * 255 / 31);
                 uint8_t g = static_cast<uint8_t>(((pixel >> 5) & 0x3f) * 255 / 63);
                 uint8_t b = static_cast<uint8_t>((pixel & 0x1f) * 255 / 31);
-                c.blue = b;
-                c.green = g;
-                c.red = r;
+                c.blue = static_cast<uint8_t>(b * shade);
+                c.green = static_cast<uint8_t>(g * shade);
+                c.red = static_cast<uint8_t>(r * shade);
             } else {
                 c = back;
+                c.blue = static_cast<uint8_t>(c.blue * shade);
+                c.green = static_cast<uint8_t>(c.green * shade);
+                c.red = static_cast<uint8_t>(c.red * shade);
             }
             c.alpha = LV_OPA_COVER;
             row[dx] = c;
