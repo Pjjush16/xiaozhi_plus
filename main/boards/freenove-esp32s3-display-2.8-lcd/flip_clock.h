@@ -72,7 +72,7 @@ private:
     void BuildCard(CardView& view, lv_obj_t* card);
     void UpdateCard(CardView& view, const char* text, bool animate);
     void ResetCardAnimation(CardView& view);
-    void DrawFlap(CardView& view, int32_t angle);
+    static void DrawFlap(CardView& view, int32_t angle);
 
     static void FoldTopExec(void* obj, int32_t value);
     static void FoldBottomExec(void* obj, int32_t value);

@@ -191,7 +191,7 @@ void FlipClock::DrawFlap(CardView& view, int32_t angle) {
     const float sin_t = sinf(theta);
     const float cos_t = cosf(theta);
     const lv_color32_t back =
-        lv_color_to_32(lv_obj_get_style_bg_color(view.card, 0), LV_OPA_COVER);
+        lv_color_to_32(lv_obj_get_style_bg_color(view.card, LV_PART_MAIN), LV_OPA_COVER);
     // 90° 时最暗，翻到 180° 背面时恢复卡面亮度。
     const float shade = 1.0f - 0.42f * sin_t;
 
