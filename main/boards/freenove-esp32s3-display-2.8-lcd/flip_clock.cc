@@ -521,7 +521,8 @@ void FlipClock::DrawSecondFlap(SecondView& view, int32_t angle) {
     const float cos_t = cosf(theta);
     const lv_color32_t back =
         lv_color_to_32(lv_obj_get_style_bg_color(view.tile, LV_PART_MAIN), LV_OPA_COVER);
-    const float shade = 1.0f - 0.42f * sin_t;
+    // 秒牌阴影只保留主时钟的 1/6：0.42/6 = 0.07，翻动时基本只是轻微压暗。
+    const float shade = 1.0f - (0.42f / 6.0f) * sin_t;
 
     for (int sy = 0; sy < src_h; sy++) {
         int dy = static_cast<int>(half + (sy - half) * cos_t + 0.5f);
