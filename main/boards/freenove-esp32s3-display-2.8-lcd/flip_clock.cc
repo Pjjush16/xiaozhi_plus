@@ -34,6 +34,8 @@ lv_obj_t* FlipClock::CreateCard(lv_obj_t* parent, int x, int y, int w, int h) {
     lv_obj_set_pos(card, x, y);
     lv_obj_set_size(card, w, h);
     lv_obj_set_style_radius(card, 14, 0);
+    // 盖板是直角矩形，必须按卡片的圆角裁一次，否则顶部两个角会露成方角。
+    lv_obj_set_style_clip_corner(card, true, 0);
     lv_obj_set_style_border_width(card, 0, 0);
     lv_obj_set_style_pad_all(card, 0, 0);
     lv_obj_set_style_shadow_width(card, 8, 0);
