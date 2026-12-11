@@ -64,6 +64,27 @@ void FlipClock::BuildCard(CardView& view, lv_obj_t* card) {
     view.card = card;
     const int half = kCardH / 2;
 
+    // 卡面渐变用 Bayer 抖动绘制到 RGB565 画布。
+    // 面板本身就是 RGB565，直接画 0x2E -> 0x26 这种只差 8 的渐变，
+    // 量化后只会剩两级，必然出现一条硬邦邦的色带；抖动可以把这两级
+    // 在空间上混合，肉眼看起来接近连续过渡。
+    view.bg_buf = static_cast<uint8_t*>(heap_caps_malloc(
+        kCardW * kCardH * 2 + 4096, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (view.bg_buf != nullptr) {
+        view.bg_canvas = lv_canvas_create(card);
+        lv_canvas_set_buffer(view.bg_canvas, view.bg_buf, kCardW, kCardH,
+                             LV_COLOR_FORMAT_RGB565);
+        lv_obj_set_pos(view.bg_canvas, 0, 0);
+        lv_obj_set_size(view.bg_canvas, kCardW, kCardH);
+        lv_obj_set_style_bg_opa(view.bg_canvas, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(view.bg_canvas, 0, 0);
+        lv_obj_set_style_radius(view.bg_canvas, 0, 0);
+        lv_obj_set_style_pad_all(view.bg_canvas, 0, 0);
+        lv_obj_clear_flag(view.bg_canvas, LV_OBJ_FLAG_SCROLLABLE);
+    } else {
+        ESP_LOGE(TAG, "No PSRAM for dithered card background");
+    }
+
     lv_obj_t* top_stage = CreateStage(card, 0, half);
     lv_obj_t* bottom_stage = CreateStage(card, half, half);
     view.bottom_stage = bottom_stage;
@@ -167,6 +188,51 @@ void FlipClock::BuildCard(CardView& view, lv_obj_t* card) {
 
     lv_obj_add_flag(view.panel_top, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(view.panel_bottom, LV_OBJ_FLAG_HIDDEN);
+}
+
+void FlipClock::DrawCardBackground(CardView& view, lv_color_t top, lv_color_t bottom) {
+    if (view.bg_canvas == nullptr || view.bg_buf == nullptr) {
+        return;
+    }
+
+    // 4x4 Bayer。RGB565 只有 5/6 bit，卡面这种只差 8 的暗色渐变
+    // 直接量化会变成两三级色带；给每个像素加半级阈值噪声再量化，
+    // 就能把色带打散成细密的抖动纹理。
+    static const uint8_t kBayer4[4][4] = {
+        {0, 8, 2, 10},
+        {12, 4, 14, 6},
+        {3, 11, 1, 9},
+        {15, 7, 13, 5},
+    };
+
+    const lv_color32_t top32 = lv_color_to_32(top, LV_OPA_COVER);
+    const lv_color32_t bottom32 = lv_color_to_32(bottom, LV_OPA_COVER);
+    const uint32_t stride = lv_draw_buf_width_to_stride(kCardW, LV_COLOR_FORMAT_RGB565);
+    uint16_t* pixels = reinterpret_cast<uint16_t*>(view.bg_buf);
+
+    for (int y = 0; y < kCardH; y++) {
+        const int r = top32.red + (static_cast<int>(bottom32.red) - top32.red) * y / (kCardH - 1);
+        const int g = top32.green + (static_cast<int>(bottom32.green) - top32.green) * y / (kCardH - 1);
+        const int b = top32.blue + (static_cast<int>(bottom32.blue) - top32.blue) * y / (kCardH - 1);
+        uint16_t* row = pixels + y * static_cast<int>(stride / 2);
+        for (int x = 0; x < kCardW; x++) {
+            const int noise = static_cast<int>(kBayer4[y & 3][x & 3]) - 8;
+            int rr = r + noise * 8 / 16;
+            int gg = g + noise * 4 / 16;
+            int bb = b + noise * 8 / 16;
+            if (rr < 0) rr = 0;
+            if (rr > 255) rr = 255;
+            if (gg < 0) gg = 0;
+            if (gg > 255) gg = 255;
+            if (bb < 0) bb = 0;
+            if (bb > 255) bb = 255;
+            const uint16_t r5 = static_cast<uint16_t>((rr * 31 + 127) / 255);
+            const uint16_t g6 = static_cast<uint16_t>((gg * 63 + 127) / 255);
+            const uint16_t b5 = static_cast<uint16_t>((bb * 31 + 127) / 255);
+            row[x] = static_cast<uint16_t>((r5 << 11) | (g6 << 5) | b5);
+        }
+    }
+    lv_obj_invalidate(view.bg_canvas);
 }
 
 void FlipClock::DrawFlap(CardView& view, int32_t angle) {
@@ -542,6 +608,10 @@ void FlipClock::ApplyTheme() {
         lv_obj_set_style_bg_grad_color(card, card_bottom, 0);
         lv_obj_set_style_bg_grad_dir(card, LV_GRAD_DIR_VER, 0);
     }
+
+    // 卡面真正显示的是抖动画布；上面的渐变样式只作为没有 PSRAM 时的兜底。
+    DrawCardBackground(hour_view_, card_top, card_bottom);
+    DrawCardBackground(minute_view_, card_top, card_bottom);
 
     for (auto* seam_obj : {hour_seam_, minute_seam_}) {
         lv_obj_set_style_bg_color(seam_obj, seam, 0);
