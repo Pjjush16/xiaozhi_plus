@@ -243,14 +243,11 @@ void FlipClock::DrawFlap(CardView& view, int32_t angle) {
                 uint8_t r = static_cast<uint8_t>(((p >> 11) & 0x1f) * 255 / 31);
                 uint8_t g = static_cast<uint8_t>(((p >> 5) & 0x3f) * 255 / 63);
                 uint8_t b = static_cast<uint8_t>((p & 0x1f) * 255 / 31);
-                c.blue = static_cast<uint8_t>(b * shade);
-                c.green = static_cast<uint8_t>(g * shade);
-                c.red = static_cast<uint8_t>(r * shade);
+                c.blue = b;
+                c.green = g;
+                c.red = r;
             } else {
                 c = back;
-                c.blue = static_cast<uint8_t>(c.blue * shade);
-                c.green = static_cast<uint8_t>(c.green * shade);
-                c.red = static_cast<uint8_t>(c.red * shade);
             }
             c.alpha = LV_OPA_COVER;
             row[dx] = c;
@@ -521,8 +518,6 @@ void FlipClock::DrawSecondFlap(SecondView& view, int32_t angle) {
     const float cos_t = cosf(theta);
     const lv_color32_t back =
         lv_color_to_32(lv_obj_get_style_bg_color(view.tile, LV_PART_MAIN), LV_OPA_COVER);
-    // 秒牌阴影只保留主时钟的 1/6：0.42/6 = 0.07，翻动时基本只是轻微压暗。
-    const float shade = 1.0f - (0.42f / 6.0f) * sin_t;
 
     for (int sy = 0; sy < src_h; sy++) {
         int dy = static_cast<int>(half + (sy - half) * cos_t + 0.5f);
@@ -561,14 +556,11 @@ void FlipClock::DrawSecondFlap(SecondView& view, int32_t angle) {
                 uint8_t r = static_cast<uint8_t>(((pixel >> 11) & 0x1f) * 255 / 31);
                 uint8_t g = static_cast<uint8_t>(((pixel >> 5) & 0x3f) * 255 / 63);
                 uint8_t b = static_cast<uint8_t>((pixel & 0x1f) * 255 / 31);
-                c.blue = static_cast<uint8_t>(b * shade);
-                c.green = static_cast<uint8_t>(g * shade);
-                c.red = static_cast<uint8_t>(r * shade);
+                c.blue = b;
+                c.green = g;
+                c.red = r;
             } else {
                 c = back;
-                c.blue = static_cast<uint8_t>(c.blue * shade);
-                c.green = static_cast<uint8_t>(c.green * shade);
-                c.red = static_cast<uint8_t>(c.red * shade);
             }
             c.alpha = LV_OPA_COVER;
             row[dx] = c;
