@@ -815,7 +815,9 @@ void FlipClock::ApplyTheme() {
 
 void FlipClock::Start() {
     if (!timer_) {
-        timer_ = lv_timer_create(TimerCallback, 1000, this);
+        // 250ms 轮询而不是死等 1 秒：秒牌翻页能贴着真实秒边界启动，
+        // 不会因为定时器相位差晚半秒才动。数值没变时不会重复渲染。
+        timer_ = lv_timer_create(TimerCallback, 250, this);
         ESP_LOGI(TAG, "Flip clock timer started");
     }
 
