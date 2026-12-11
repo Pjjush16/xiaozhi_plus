@@ -518,10 +518,15 @@ void FlipClock::DrawSecondFlap(SecondView& view, int32_t angle) {
     const float cos_t = cosf(theta);
     const lv_color32_t back =
         lv_color_to_32(lv_obj_get_style_bg_color(view.tile, LV_PART_MAIN), LV_OPA_COVER);
-    // 秒牌阴影恢复到主时钟的 1/4，同时把迷你翻板的四个角按 tile 的
-    // 5px 圆角裁掉。RGB565 快照在圆角外是黑像素，不裁就会在翻转时
-    // 把圆角小方块露出成方形黑角。
+    // 秒牌阴影恢复到主时钟的 1/4。迷你翻板是方形画布，tile 的圆角
+    // 之外在 RGB565 快照里会带黑像素；这里不裁成透明，而是直接用
+    // 当前帧的阴影色填满四个角，翻起来不会出现方形黑角。
     const float shade = 1.0f - (0.42f / 4.0f) * sin_t;
+    lv_color32_t corner = back;
+    corner.blue = static_cast<uint8_t>(back.blue * shade);
+    corner.green = static_cast<uint8_t>(back.green * shade);
+    corner.red = static_cast<uint8_t>(back.red * shade);
+    corner.alpha = LV_OPA_COVER;
 
     for (int sy = 0; sy < src_h; sy++) {
         int dy = static_cast<int>(half + (sy - half) * cos_t + 0.5f);
@@ -533,13 +538,15 @@ void FlipClock::DrawSecondFlap(SecondView& view, int32_t angle) {
 
         lv_color32_t* row = dst + dy * static_cast<int>(dst_stride / 4);
         for (int dx = 0; dx < w; dx++) {
-            // 与 tile 的 radius=5 对齐的圆角矩形遮罩，像素中心判定。
+            // 与 tile 的 radius=5 对齐：圆角之外的像素用阴影色填满，
+            // 而不是让快照里的黑色透出来。
             const float px = static_cast<float>(dx) + 0.5f;
             const float py = static_cast<float>(dy) + 0.5f;
             const float rad = 5.0f;
             const float cx = px < rad ? rad : (px > static_cast<float>(w) - rad ? static_cast<float>(w) - rad : px);
             const float cy = py < rad ? rad : (py > static_cast<float>(h) - rad ? static_cast<float>(h) - rad : py);
             if ((px - cx) * (px - cx) + (py - cy) * (py - cy) > rad * rad) {
+                row[dx] = corner;
                 continue;
             }
 
