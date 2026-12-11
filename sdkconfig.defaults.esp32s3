@@ -31,6 +31,7 @@ CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE=1536
 
 # LVGL Graphics
 CONFIG_LV_USE_SNAPSHOT=y
+CONFIG_LV_USE_CANVAS=y
 # Builtin TLSF pool in PSRAM (lvgl_psram_pool.h). Keep the base pool small
 # enough for 2MB PSRAM boards; 8MB boards add extra pools in lcd_display.cc
 # (chunked to LV_MEM_SIZE — TLSF rejects a single add_pool larger than this).

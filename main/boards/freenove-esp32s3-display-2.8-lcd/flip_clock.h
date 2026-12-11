@@ -34,6 +34,11 @@ private:
         lv_obj_t* old_bottom = nullptr;
         lv_obj_t* shade_top = nullptr;     // 翻页过程中的动态阴影
         lv_obj_t* shade_bottom = nullptr;
+        // 真正带透视的上半翻板：先把旧上半张拍成快照，再逐行做投影采样。
+        // LVGL 的软件后端不支持 3x3 矩阵，所以不能用 rotateX 的 CSS 做法。
+        lv_obj_t* flap_canvas = nullptr;
+        uint8_t* flap_buf = nullptr;
+        lv_draw_buf_t* old_snapshot = nullptr;
         lv_anim_t anim_top{};
         lv_anim_t anim_bottom{};
         char prev[4] = "00";
@@ -67,6 +72,7 @@ private:
     void BuildCard(CardView& view, lv_obj_t* card);
     void UpdateCard(CardView& view, const char* text, bool animate);
     void ResetCardAnimation(CardView& view);
+    void DrawFlap(CardView& view, int32_t angle);
 
     static void FoldTopExec(void* obj, int32_t value);
     static void FoldBottomExec(void* obj, int32_t value);

@@ -8,7 +8,10 @@
 #include <esp_log.h>
 #include <esp_sntp.h>
 #include <esp_timer.h>
+#include <esp_heap_caps.h>
 #include <time.h>
+#include <cmath>
+#include <cstring>
 
 #define TAG "FlipClock"
 
@@ -24,7 +27,9 @@ constexpr int kSeamY = kCardH / 2;
 constexpr int kSecondsW = 24;
 constexpr int kSecondsH = 28;
 // 上半翻板从 0° 翻到 180°，前半段离开上半张，后半段盖住下半张。
-constexpr uint32_t kFoldTopTime = 460;
+constexpr uint32_t kFoldTopTime = 480;
+// 透视强度：翻到 90° 时，最靠外的一行比折线处宽 10%。
+constexpr float kFlapPerspective = 0.10f;
 }
 
 lv_obj_t* FlipClock::CreateCard(lv_obj_t* parent, int x, int y, int w, int h) {
@@ -134,30 +139,112 @@ void FlipClock::BuildCard(CardView& view, lv_obj_t* card) {
     lv_obj_set_pos(view.panel_top, 0, 0);
     lv_obj_move_foreground(view.panel_top);
 
+    // 真正带透视的翻板画布。它不是把 panel 压扁，而是把旧上半张拍成
+    // RGB565 快照后逐行重采样：每一行都有自己的宽度和纵向位置，所以
+    // 翻过去时会出现近大远小的梯形，而不是卷帘门。
+    // 用 ARGB8888 是为了让画布空白区域透明，只盖住翻板本身。
+    view.flap_buf = static_cast<uint8_t*>(heap_caps_malloc(
+        kCardW * kCardH * 4, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+    if (view.flap_buf != nullptr) {
+        view.flap_canvas = lv_canvas_create(card);
+        lv_canvas_set_buffer(view.flap_canvas, view.flap_buf, kCardW, kCardH,
+                             LV_COLOR_FORMAT_ARGB8888);
+        lv_obj_set_pos(view.flap_canvas, 0, 0);
+        lv_obj_set_size(view.flap_canvas, kCardW, kCardH);
+        lv_obj_set_style_bg_opa(view.flap_canvas, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(view.flap_canvas, 0, 0);
+        lv_obj_set_style_radius(view.flap_canvas, 0, 0);
+        lv_obj_set_style_pad_all(view.flap_canvas, 0, 0);
+        lv_obj_clear_flag(view.flap_canvas, LV_OBJ_FLAG_SCROLLABLE);
+        lv_obj_set_user_data(view.flap_canvas, &view);
+        lv_obj_move_foreground(view.flap_canvas);
+        memset(view.flap_buf, 0, kCardW * kCardH * 4);
+        lv_obj_add_flag(view.flap_canvas, LV_OBJ_FLAG_HIDDEN);
+    } else {
+        ESP_LOGE(TAG, "No PSRAM for perspective flap canvas");
+    }
+
     lv_obj_add_flag(view.panel_top, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(view.panel_bottom, LV_OBJ_FLAG_HIDDEN);
 }
 
+void FlipClock::DrawFlap(CardView& view, int32_t angle) {
+    if (view.flap_canvas == nullptr || view.flap_buf == nullptr ||
+        view.old_snapshot == nullptr) {
+        return;
+    }
+
+    const int half = kSeamY;
+    const int w = kCardW;
+    const int h = kCardH;
+    const int src_w = view.old_snapshot->header.w;
+    const int src_h = view.old_snapshot->header.h;
+    const uint32_t src_stride = view.old_snapshot->header.stride;
+    const uint16_t* src = reinterpret_cast<const uint16_t*>(view.old_snapshot->data);
+    uint32_t dst_stride = lv_draw_buf_width_to_stride(w, LV_COLOR_FORMAT_ARGB8888);
+    lv_color32_t* dst = reinterpret_cast<lv_color32_t*>(view.flap_buf);
+
+    // 画布每帧都要清空；空白处 alpha=0，才不会把下半张和星期挡住。
+    memset(dst, 0, dst_stride * h);
+
+    const float theta = static_cast<float>(angle) * 3.1415926f / 180.0f;
+    const float sin_t = sinf(theta);
+    const float cos_t = cosf(theta);
+    const lv_color32_t back =
+        lv_color_to_32(lv_obj_get_style_bg_color(view.card, 0), LV_OPA_COVER);
+    // 90° 时最暗，翻到 180° 背面时恢复卡面亮度。
+    const float shade = 1.0f - 0.42f * sin_t;
+
+    for (int sy = 0; sy < src_h; sy++) {
+        // 以折线为轴做真正的纵向投影：-90..0..+90 映射到 0..90..180。
+        int dy = static_cast<int>(half + (sy - half) * cos_t + 0.5f);
+        if (dy < 0) dy = 0;
+        if (dy >= h) dy = h - 1;
+
+        // 透视宽度：翻到 90° 时，离折线越远的一行越宽。
+        // 这样 0°→180° 的过程中，翻板是梯形而不是等宽矩形。
+        const float t = static_cast<float>(half - sy) / static_cast<float>(half);
+        const float width_scale = 1.0f + kFlapPerspective * sin_t * t;
+
+        lv_color32_t* row = dst + dy * static_cast<int>(dst_stride / 4);
+        for (int dx = 0; dx < w; dx++) {
+            lv_color32_t c;
+            if (angle > 90) {
+                // 越过 90° 后看到的是翻板背面：没有旧数字，只有卡面颜色。
+                c = back;
+            } else {
+                int sx = static_cast<int>(half + (dx - half) / width_scale + 0.5f);
+                if (sx < 0 || sx >= src_w) {
+                    continue;
+                }
+                uint16_t p = src[sy * static_cast<int>(src_stride / 2) + sx];
+                uint8_t r = static_cast<uint8_t>(((p >> 11) & 0x1f) * 255 / 31);
+                uint8_t g = static_cast<uint8_t>(((p >> 5) & 0x3f) * 255 / 63);
+                uint8_t b = static_cast<uint8_t>((p & 0x1f) * 255 / 31);
+                c.blue = static_cast<uint8_t>(b * shade);
+                c.green = static_cast<uint8_t>(g * shade);
+                c.red = static_cast<uint8_t>(r * shade);
+            }
+            if (angle > 90) {
+                c.blue = static_cast<uint8_t>(c.blue * shade);
+                c.green = static_cast<uint8_t>(c.green * shade);
+                c.red = static_cast<uint8_t>(c.red * shade);
+            }
+            c.alpha = LV_OPA_COVER;
+            row[dx] = c;
+        }
+    }
+
+    lv_obj_invalidate(view.flap_canvas);
+}
+
 void FlipClock::FoldTopExec(void* obj, int32_t value) {
-    // value: 256=0°，0=90°（贴到折线），-256=180°（盖住下半张）。
-    // 0°→90° 时旧数字跟着压扁；90°→180° 看到的是翻板背面，
-    // 旧数字淡出，只留下卡面颜色和阴影。
-    lv_obj_t* panel = static_cast<lv_obj_t*>(obj);
-    lv_obj_set_style_transform_scale_y(panel, value, 0);
-
-    int32_t angle = 256 - value;  // 0..512
-    if (angle < 0) angle = 0;
-
-    lv_obj_t* shade = static_cast<lv_obj_t*>(lv_obj_get_user_data(panel));
-    if (shade != nullptr) {
-        lv_opa_t opa = static_cast<lv_opa_t>((angle * 120) / 512);
-        lv_obj_set_style_bg_opa(shade, opa, 0);
+    lv_obj_t* canvas = static_cast<lv_obj_t*>(obj);
+    CardView* view = static_cast<CardView*>(lv_obj_get_user_data(canvas));
+    if (view == nullptr) {
+        return;
     }
-
-    lv_obj_t* label = lv_obj_get_child(panel, 0);
-    if (label != nullptr) {
-        lv_obj_set_style_text_opa(label, value < 0 ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
-    }
+    DrawFlap(*view, value);
 }
 
 void FlipClock::FoldBottomExec(void* obj, int32_t value) {
@@ -177,6 +264,14 @@ void FlipClock::FoldDone(lv_anim_t* anim) {
         return;
     }
 
+    if (view->old_snapshot != nullptr) {
+        lv_draw_buf_destroy(view->old_snapshot);
+        view->old_snapshot = nullptr;
+    }
+    if (view->flap_canvas != nullptr) {
+        lv_obj_add_flag(view->flap_canvas, LV_OBJ_FLAG_HIDDEN);
+    }
+
     lv_obj_set_style_transform_scale_y(view->panel_top, 256, 0);
     lv_obj_set_style_transform_scale_y(view->panel_bottom, 256, 0);
     lv_obj_set_style_text_opa(view->old_top, LV_OPA_COVER, 0);
@@ -190,11 +285,19 @@ void FlipClock::FoldDone(lv_anim_t* anim) {
 }
 
 void FlipClock::ResetCardAnimation(CardView& view) {
-    if (view.busy) {
-        lv_anim_del(view.panel_top, FoldTopExec);
-        lv_anim_del(view.panel_bottom, FoldBottomExec);
-        view.busy = false;
+    if (view.flap_canvas != nullptr) {
+        lv_anim_del(view.flap_canvas, FoldTopExec);
     }
+    lv_anim_del(view.panel_bottom, FoldBottomExec);
+
+    if (view.old_snapshot != nullptr) {
+        lv_draw_buf_destroy(view.old_snapshot);
+        view.old_snapshot = nullptr;
+    }
+    if (view.flap_canvas != nullptr) {
+        lv_obj_add_flag(view.flap_canvas, LV_OBJ_FLAG_HIDDEN);
+    }
+    view.busy = false;
 
     lv_obj_set_style_transform_scale_y(view.panel_top, 256, 0);
     lv_obj_set_style_transform_scale_y(view.panel_bottom, 256, 0);
@@ -230,7 +333,7 @@ void FlipClock::UpdateCard(CardView& view, const char* text, bool animate) {
     lv_label_set_text(view.old_top, view.prev);
     lv_label_set_text(view.old_bottom, view.prev);
 
-    // 两半都从完整高度开始，分别绕下边、上边压向折线。
+    // 先让旧上半张完整显示，才能把它拍成快照。
     lv_obj_set_style_transform_scale_y(view.panel_top, 256, 0);
     lv_obj_set_style_transform_scale_y(view.panel_bottom, 256, 0);
     lv_obj_set_style_text_opa(view.old_top, LV_OPA_COVER, 0);
@@ -240,14 +343,39 @@ void FlipClock::UpdateCard(CardView& view, const char* text, bool animate) {
     lv_obj_align(view.old_bottom, LV_ALIGN_CENTER, 0, -kSeamY / 2);
     lv_obj_clear_flag(view.panel_top, LV_OBJ_FLAG_HIDDEN);
     lv_obj_clear_flag(view.panel_bottom, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_clear_flag(view.shade_top, LV_OBJ_FLAG_HIDDEN);
-    lv_obj_clear_flag(view.shade_bottom, LV_OBJ_FLAG_HIDDEN);
+
+    if (view.flap_canvas == nullptr || view.flap_buf == nullptr) {
+        lv_obj_add_flag(view.panel_top, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(view.panel_bottom, LV_OBJ_FLAG_HIDDEN);
+        snprintf(view.prev, sizeof(view.prev), "%s", text);
+        return;
+    }
+
+    if (view.old_snapshot != nullptr) {
+        lv_draw_buf_destroy(view.old_snapshot);
+        view.old_snapshot = nullptr;
+    }
+    // 快照只取旧上半张，140x90，足够做逐行投影，也不占太多 PSRAM。
+    view.old_snapshot = lv_snapshot_take(view.panel_top, LV_COLOR_FORMAT_RGB565);
+    if (view.old_snapshot == nullptr) {
+        ESP_LOGW(TAG, "Snapshot failed, skip perspective flap");
+        lv_obj_add_flag(view.panel_top, LV_OBJ_FLAG_HIDDEN);
+        lv_obj_add_flag(view.panel_bottom, LV_OBJ_FLAG_HIDDEN);
+        snprintf(view.prev, sizeof(view.prev), "%s", text);
+        return;
+    }
+
+    // 实际的上半张藏起来，换成画布上的透视翻板；下半张先留在原位，
+    // 等翻板越过 90° 盖下来时自然被遮住。
+    lv_obj_add_flag(view.panel_top, LV_OBJ_FLAG_HIDDEN);
+    lv_obj_clear_flag(view.flap_canvas, LV_OBJ_FLAG_HIDDEN);
+    DrawFlap(view, 0);
     view.busy = true;
 
     lv_anim_init(&view.anim_top);
-    lv_anim_set_var(&view.anim_top, view.panel_top);
+    lv_anim_set_var(&view.anim_top, view.flap_canvas);
     lv_anim_set_exec_cb(&view.anim_top, FoldTopExec);
-    lv_anim_set_values(&view.anim_top, 256, -256);
+    lv_anim_set_values(&view.anim_top, 0, 180);
     lv_anim_set_time(&view.anim_top, kFoldTopTime);
     lv_anim_set_path_cb(&view.anim_top, lv_anim_path_ease_in_out);
     lv_anim_set_user_data(&view.anim_top, &view);
