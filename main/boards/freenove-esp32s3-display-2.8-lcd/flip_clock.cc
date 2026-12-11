@@ -23,10 +23,8 @@ constexpr int kCardX = (kScreenW - (kCardW * 2 + kCardGap)) / 2;
 constexpr int kSeamY = kCardH / 2;
 constexpr int kSecondsW = 24;
 constexpr int kSecondsH = 28;
-// 一张牌从 0° 折到 90° 的时长。上下两半同时收向折线，
-// 下半略快一点，保证上半的结束回调一定是最后一个。
-constexpr uint32_t kFoldTopTime = 260;
-constexpr uint32_t kFoldBottomTime = 240;
+// 上半翻板从 0° 翻到 180°，前半段离开上半张，后半段盖住下半张。
+constexpr uint32_t kFoldTopTime = 460;
 }
 
 lv_obj_t* FlipClock::CreateCard(lv_obj_t* parent, int x, int y, int w, int h) {
@@ -131,20 +129,34 @@ void FlipClock::BuildCard(CardView& view, lv_obj_t* card) {
     lv_obj_add_flag(view.shade_bottom, LV_OBJ_FLAG_HIDDEN);
     lv_obj_set_user_data(view.panel_bottom, view.shade_bottom);
 
+    // 把上半翻板提到卡片层，让它越过折线后能盖住下半张。
+    lv_obj_set_parent(view.panel_top, card);
+    lv_obj_set_pos(view.panel_top, 0, 0);
+    lv_obj_move_foreground(view.panel_top);
+
     lv_obj_add_flag(view.panel_top, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(view.panel_bottom, LV_OBJ_FLAG_HIDDEN);
 }
 
 void FlipClock::FoldTopExec(void* obj, int32_t value) {
-    // value 是纵向缩放系数：256 = 原始高度，1 = 几乎压成一条线。
-    // 绕底边（折线）压缩，数字会真的变扁，而不是被裁掉。
+    // value: 256=0°，0=90°（贴到折线），-256=180°（盖住下半张）。
+    // 0°→90° 时旧数字跟着压扁；90°→180° 看到的是翻板背面，
+    // 旧数字淡出，只留下卡面颜色和阴影。
     lv_obj_t* panel = static_cast<lv_obj_t*>(obj);
     lv_obj_set_style_transform_scale_y(panel, value, 0);
 
+    int32_t angle = 256 - value;  // 0..512
+    if (angle < 0) angle = 0;
+
     lv_obj_t* shade = static_cast<lv_obj_t*>(lv_obj_get_user_data(panel));
     if (shade != nullptr) {
-        lv_opa_t opa = static_cast<lv_opa_t>(((256 - value) * 110) / 256);
+        lv_opa_t opa = static_cast<lv_opa_t>((angle * 120) / 512);
         lv_obj_set_style_bg_opa(shade, opa, 0);
+    }
+
+    lv_obj_t* label = lv_obj_get_child(panel, 0);
+    if (label != nullptr) {
+        lv_obj_set_style_text_opa(label, value < 0 ? LV_OPA_TRANSP : LV_OPA_COVER, 0);
     }
 }
 
@@ -165,9 +177,9 @@ void FlipClock::FoldDone(lv_anim_t* anim) {
         return;
     }
 
-    // 上半张的时长比下半张长，回调到这里时两半都已经贴到折线了。
     lv_obj_set_style_transform_scale_y(view->panel_top, 256, 0);
     lv_obj_set_style_transform_scale_y(view->panel_bottom, 256, 0);
+    lv_obj_set_style_text_opa(view->old_top, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_opa(view->shade_top, LV_OPA_TRANSP, 0);
     lv_obj_set_style_bg_opa(view->shade_bottom, LV_OPA_TRANSP, 0);
     lv_obj_add_flag(view->panel_top, LV_OBJ_FLAG_HIDDEN);
@@ -186,6 +198,7 @@ void FlipClock::ResetCardAnimation(CardView& view) {
 
     lv_obj_set_style_transform_scale_y(view.panel_top, 256, 0);
     lv_obj_set_style_transform_scale_y(view.panel_bottom, 256, 0);
+    lv_obj_set_style_text_opa(view.old_top, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_opa(view.shade_top, LV_OPA_TRANSP, 0);
     lv_obj_set_style_bg_opa(view.shade_bottom, LV_OPA_TRANSP, 0);
     lv_obj_add_flag(view.panel_top, LV_OBJ_FLAG_HIDDEN);
@@ -220,6 +233,7 @@ void FlipClock::UpdateCard(CardView& view, const char* text, bool animate) {
     // 两半都从完整高度开始，分别绕下边、上边压向折线。
     lv_obj_set_style_transform_scale_y(view.panel_top, 256, 0);
     lv_obj_set_style_transform_scale_y(view.panel_bottom, 256, 0);
+    lv_obj_set_style_text_opa(view.old_top, LV_OPA_COVER, 0);
     lv_obj_set_style_bg_opa(view.shade_top, LV_OPA_TRANSP, 0);
     lv_obj_set_style_bg_opa(view.shade_bottom, LV_OPA_TRANSP, 0);
     lv_obj_align(view.old_top, LV_ALIGN_CENTER, 0, kSeamY / 2);
@@ -230,19 +244,10 @@ void FlipClock::UpdateCard(CardView& view, const char* text, bool animate) {
     lv_obj_clear_flag(view.shade_bottom, LV_OBJ_FLAG_HIDDEN);
     view.busy = true;
 
-    // 下半张稍快，260ms 时上半张结束并统一隐藏两半。
-    lv_anim_init(&view.anim_bottom);
-    lv_anim_set_var(&view.anim_bottom, view.panel_bottom);
-    lv_anim_set_exec_cb(&view.anim_bottom, FoldBottomExec);
-    lv_anim_set_values(&view.anim_bottom, 256, 1);
-    lv_anim_set_time(&view.anim_bottom, kFoldBottomTime);
-    lv_anim_set_path_cb(&view.anim_bottom, lv_anim_path_ease_in_out);
-    lv_anim_start(&view.anim_bottom);
-
     lv_anim_init(&view.anim_top);
     lv_anim_set_var(&view.anim_top, view.panel_top);
     lv_anim_set_exec_cb(&view.anim_top, FoldTopExec);
-    lv_anim_set_values(&view.anim_top, 256, 1);
+    lv_anim_set_values(&view.anim_top, 256, -256);
     lv_anim_set_time(&view.anim_top, kFoldTopTime);
     lv_anim_set_path_cb(&view.anim_top, lv_anim_path_ease_in_out);
     lv_anim_set_user_data(&view.anim_top, &view);
