@@ -447,7 +447,8 @@ void FlipClock::BuildSecond(SecondView& view, lv_obj_t* parent, int x, int y) {
     view.tile = tile;
     lv_obj_set_pos(tile, x, y);
     lv_obj_set_size(tile, kSecondsW, kSecondsH);
-    lv_obj_set_style_radius(tile, 5, 0);
+    // 秒牌是直角矩形，不做圆角；迷你翻板画布也保持直角。
+    lv_obj_set_style_radius(tile, 0, 0);
     lv_obj_set_style_clip_corner(tile, true, 0);
     lv_obj_set_style_border_width(tile, 0, 0);
     lv_obj_set_style_pad_all(tile, 0, 0);
@@ -518,21 +519,9 @@ void FlipClock::DrawSecondFlap(SecondView& view, int32_t angle) {
     const float cos_t = cosf(theta);
     const lv_color32_t back =
         lv_color_to_32(lv_obj_get_style_bg_color(view.tile, LV_PART_MAIN), LV_OPA_COVER);
-    // 秒牌阴影恢复到主时钟的 1/4。迷你翻板是方形画布，tile 的圆角
-    // 之外在 RGB565 快照里会带黑像素；这里不裁成透明，而是直接用
-    // 当前帧的阴影色填满四个角，翻起来不会出现方形黑角。
+    // 秒牌阴影恢复到主时钟的 1/4。秒牌和迷你翻板都是直角矩形，
+    // 快照里不会再出现圆角外的黑像素，不需要额外填角。
     const float shade = 1.0f - (0.42f / 4.0f) * sin_t;
-    // 圆角外不是用 tile 的白色，而是用秒牌所在卡片的底色（灰色背板），
-    // 再跟着翻板阴影一起压暗；这样方角会融进背板，看起来仍是圆角。
-    lv_obj_t* backdrop_obj = lv_obj_get_parent(view.tile);
-    lv_color_t backdrop_color = backdrop_obj != nullptr
-        ? lv_obj_get_style_bg_color(backdrop_obj, LV_PART_MAIN)
-        : lv_obj_get_style_bg_color(view.tile, LV_PART_MAIN);
-    lv_color32_t corner = lv_color_to_32(backdrop_color, LV_OPA_COVER);
-    corner.blue = static_cast<uint8_t>(corner.blue * shade);
-    corner.green = static_cast<uint8_t>(corner.green * shade);
-    corner.red = static_cast<uint8_t>(corner.red * shade);
-    corner.alpha = LV_OPA_COVER;
 
     for (int sy = 0; sy < src_h; sy++) {
         int dy = static_cast<int>(half + (sy - half) * cos_t + 0.5f);
@@ -544,19 +533,6 @@ void FlipClock::DrawSecondFlap(SecondView& view, int32_t angle) {
 
         lv_color32_t* row = dst + dy * static_cast<int>(dst_stride / 4);
         for (int dx = 0; dx < w; dx++) {
-            // 与 tile 的 radius=5 对齐：圆角之外的像素用阴影色填满，
-            // 而不是让快照里的黑色透出来。
-            const float px = static_cast<float>(dx) + 0.5f;
-            const float py = static_cast<float>(dy) + 0.5f;
-            // 比 tile 的 radius=5 多留 1px，盖住快照边缘的抗锯齿黑边。
-            const float rad = 6.0f;
-            const float cx = px < rad ? rad : (px > static_cast<float>(w) - rad ? static_cast<float>(w) - rad : px);
-            const float cy = py < rad ? rad : (py > static_cast<float>(h) - rad ? static_cast<float>(h) - rad : py);
-            if ((px - cx) * (px - cx) + (py - cy) * (py - cy) > rad * rad) {
-                row[dx] = corner;
-                continue;
-            }
-
             const uint16_t* sample_src = src;
             int sample_w = src_w;
             int sample_h = src_h;
